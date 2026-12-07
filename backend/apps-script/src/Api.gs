@@ -2,7 +2,7 @@ var RentEase = RentEase || {};
 
 RentEase.Api = (function () {
   var API_VERSION = 1;
-  var NOT_IMPLEMENTED_ENDPOINTS = ["uploadProof", "listMyProofs", "syncOutbox"];
+  var NOT_IMPLEMENTED_ENDPOINTS = ["syncOutbox"];
 
   function handleRequest(rawRequest) {
     try {
@@ -75,8 +75,30 @@ RentEase.Api = (function () {
       if (endpoint === "listTenantBillingRecords") {
         return success({ records: RentEase.TenantBilling.listRecords(mapping) });
       }
+      if (endpoint === "listAccessRequests") {
+        return success(RentEase.AccessRequests.listRecords(mapping, payload));
+      }
+      if (endpoint === "listNotifications") {
+        return success(RentEase.Notifications.listForEmail(
+          mapping,
+          actor.email,
+          payload.sinceEpochMillis
+        ));
+      }
+      if (endpoint === "listPaymentRecords") {
+        return success(RentEase.Payments.listRecords(mapping, payload, actor.email));
+      }
+      if (endpoint === "listMyProofs") {
+        return success(RentEase.Payments.listMyProofs(mapping, actor, payload));
+      }
+      if (endpoint === "getProofAsset") {
+        return success(RentEase.Payments.getProofAsset(mapping, payload));
+      }
       if (endpoint === "listInvoiceRecords") {
-        return success(RentEase.Invoices.listRecords(mapping, payload));
+        return success(RentEase.Payments.addInvoicePaymentStatuses(
+          mapping,
+          RentEase.Invoices.listRecords(mapping, payload)
+        ));
       }
       if (endpoint === "getInvoiceSettings") {
         return success({ settings: RentEase.Invoices.getSettings(mapping) });
@@ -98,6 +120,19 @@ RentEase.Api = (function () {
         "voidInvoice"
       ].indexOf(endpoint) >= 0) {
         return mutateInvoice(request, payload, actor, mapping, endpoint);
+      }
+      if (["approveAccessRequest", "rejectAccessRequest", "markNotificationRead"].indexOf(endpoint) >= 0) {
+        return mutateAccessAndNotifications(request, payload, actor, mapping, endpoint);
+      }
+      if ([
+        "uploadProof",
+        "approveProof",
+        "rejectProof",
+        "requestProofResubmission",
+        "recordCashPayment",
+        "deleteProofFiles"
+      ].indexOf(endpoint) >= 0) {
+        return mutatePayment(request, payload, actor, mapping, endpoint);
       }
       if ([
         "updateProperty",
@@ -211,12 +246,23 @@ RentEase.Api = (function () {
   function requestAccess(request, payload, actor) {
     var propertyId = String(request.propertyId || "");
     if (!propertyId) throw apiError("PROPERTY_REQUIRED", "A property ID is required.", 400);
+    var mapping = RentEase.Registry.getProperty(propertyId);
+    if (String(payload.operation || "").toLowerCase() === "status") {
+      RentEase.Registry.requireCurrentConsent(actor.email);
+      return success(RentEase.AccessRequests.getRequestStatus(
+        mapping,
+        actor.email,
+        payload.requestId
+      ));
+    }
     requireClientRequestId(request);
     requireAccessRequestFields(payload);
-    var mapping = RentEase.Registry.getProperty(propertyId);
     var existingMember = RentEase.Registry.getMember(mapping, actor.email);
     if (existingMember && existingMember.role !== "tenant") {
       throw apiError("FORBIDDEN", "Only an invited tenant can request property access.", 403);
+    }
+    if (existingMember && existingMember.role === "tenant") {
+      throw apiError("ACCESS_ALREADY_GRANTED", "Tenant access has already been approved.", 409);
     }
     RentEase.Auth.requirePropertyRole("requestAccess", "tenant");
     var fingerprint = requestFingerprint("requestAccess", propertyId, payload);
@@ -227,19 +273,71 @@ RentEase.Api = (function () {
       actor.email,
       request.clientRequestId,
       function () {
-        var invite = RentEase.Registry.getActiveInvite(
-          mapping,
-          payload.inviteCode,
-          actor.email,
-          ["tenant"]
-        );
         return RentEase.Registry.createAccessRequestUnderLock(
           mapping,
           payload,
           actor,
-          invite,
           request.clientRequestId
         );
+      },
+      fingerprint
+    );
+    return success(result);
+  }
+
+  function mutateAccessAndNotifications(request, payload, actor, mapping, endpoint) {
+    requireClientRequestId(request);
+    var fingerprint = requestFingerprint(endpoint, mapping.propertyId, payload);
+    var result = RentEase.Idempotency.run(
+      SpreadsheetApp.openById(mapping.spreadsheetId),
+      endpoint,
+      actor.email,
+      request.clientRequestId,
+      function () {
+        if (endpoint === "approveAccessRequest") {
+          return RentEase.AccessRequests.approve(mapping, actor, payload, request.clientRequestId);
+        }
+        if (endpoint === "rejectAccessRequest") {
+          return RentEase.AccessRequests.reject(mapping, actor, payload, request.clientRequestId);
+        }
+        if (endpoint === "markNotificationRead") {
+          return RentEase.Notifications.markRead(mapping, actor.email, payload.notificationId);
+        }
+        throw apiError("ENDPOINT_NOT_FOUND", "Endpoint was not found.", 404);
+      },
+      fingerprint
+    );
+    return success(result);
+  }
+
+  function mutatePayment(request, payload, actor, mapping, endpoint) {
+    requireClientRequestId(request);
+    var fingerprint = requestFingerprint(endpoint, mapping.propertyId, payload);
+    var result = RentEase.Idempotency.run(
+      SpreadsheetApp.openById(mapping.spreadsheetId),
+      endpoint,
+      actor.email,
+      request.clientRequestId,
+      function () {
+        if (endpoint === "uploadProof") {
+          return RentEase.Payments.uploadProof(mapping, actor, payload, request.clientRequestId);
+        }
+        if (endpoint === "approveProof") {
+          return RentEase.Payments.approveProof(mapping, actor, payload);
+        }
+        if (endpoint === "rejectProof") {
+          return RentEase.Payments.rejectProof(mapping, actor, payload, "REJECTED");
+        }
+        if (endpoint === "requestProofResubmission") {
+          return RentEase.Payments.rejectProof(mapping, actor, payload, "RESUBMISSION_REQUESTED");
+        }
+        if (endpoint === "recordCashPayment") {
+          return RentEase.Payments.recordCashPayment(mapping, actor, payload, request.clientRequestId);
+        }
+        if (endpoint === "deleteProofFiles") {
+          return RentEase.Payments.deleteProofFiles(mapping, actor, payload);
+        }
+        throw apiError("ENDPOINT_NOT_FOUND", "Endpoint was not found.", 404);
       },
       fingerprint
     );

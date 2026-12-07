@@ -21,6 +21,8 @@ let failEmailDelivery = false;
 let scriptLockDepth = 0;
 let scriptLockAcquisitions = 0;
 let maxScriptLockDepth = 0;
+let pendingAccessRequestId = "";
+let approvedAccessResult = null;
 const sentEmails = [];
 
 class FakeSheet {
@@ -160,6 +162,9 @@ const registry = new FakeSpreadsheet(new Map([
   ["Users", sheetFromRows([[
     "id", "createdAt", "updatedAt", "updatedBy", "deleted", "email", "displayName",
     "privacyNoticeVersion", "privacyAcceptedAt"
+  ], [
+    "tenant-user", "2026-01-01", "2026-01-01", "tenant@example.test", false,
+    "tenant@example.test", "Dev Tenant", "1", "2026-01-01T00:00:00.000Z"
   ]])],
   ["ClientRequests", sheetFromRows([common.concat([
     "clientRequestId", "endpoint", "actorEmail", "requestHash", "responseJson"
@@ -179,13 +184,16 @@ const property = new FakeSpreadsheet(new Map([
     ]
   ], "Properties")],
   ["Members", sheetFromRows(memberRows)],
-  ["Invites", sheetFromRows([common.concat(["codeHash", "role", "expiresAt", "status", "email"]), [
+  ["Invites", sheetFromRows([common.concat([
+    "codeHash", "role", "expiresAt", "status", "email", "reservedByRequestId"
+  ]), [
     "invite-1", "2026-01-01", "2026-01-01", seed.ownerEmail, false,
-    "01020304", "tenant", new Date(Date.now() + 60 * 60 * 1000), "ACTIVE", "tenant@example.test"
+    "01020304", "tenant", new Date(Date.now() + 60 * 60 * 1000), "ACTIVE", "applicant@example.test", ""
   ]], "Invites")],
   ["AccessRequests", sheetFromRows([common.concat([
     "email", "name", "phone", "unitRequested", "inviteId", "status", "clientRequestId",
-    "privacyNoticeVersion", "privacyAcceptedAt"
+    "privacyNoticeVersion", "privacyAcceptedAt", "unitId", "tenantId", "tenancyId",
+    "reviewedBy", "reviewedAtEpochMillis", "rejectionReason", "reviewClientRequestId"
   ])])],
   ["ClientRequests", sheetFromRows([common.concat([
     "clientRequestId", "endpoint", "actorEmail", "requestHash", "responseJson"
@@ -238,6 +246,7 @@ const fakeContext = {
     }
   },
   MailApp: {
+    getRemainingDailyQuota: () => 100,
     sendEmail: (message) => {
       if (failEmailDelivery) throw new Error("Mail service unavailable");
       sentEmails.push(message);
@@ -293,7 +302,11 @@ const fakeContext = {
     getUuid: (() => {
       let next = 0;
       return () => `test-uuid-${++next}`;
-    })()
+    })(),
+    formatDate: (date, _timeZone, pattern) => {
+      if (pattern !== "yyyy-MM-dd") throw new Error("Unsupported test date pattern");
+      return date.toISOString().slice(0, 10);
+    }
   },
   UrlFetchApp: {
     fetch: (url) => {
@@ -442,6 +455,13 @@ function createInvoiceFixture(prefix, posted = true) {
   return { propertyId, tenantId, tenancyId, chargeId };
 }
 
+function syncBillingRecord(collection, id, record, clientRequestId, email = "owner@example.test") {
+  return request("syncTenantBilling", email, undefined, {
+    resourcePath: `properties/${seed.propertyId}/${collection}/${id}`,
+    record
+  }, { clientRequestId });
+}
+
 function saveInvoiceDraft(fixture, invoiceId, clientRequestId) {
   return request("saveInvoiceDraft", "owner@example.test", undefined, {
     invoice: {
@@ -527,18 +547,19 @@ test("token audience, expiry, issuer and verified email are enforced", () => {
 });
 
 test("tenant role can only pass the three explicitly allowed endpoint gates", () => {
-  const access = request("requestAccess", "tenant@example.test", undefined, {
+  const access = request("requestAccess", "applicant@example.test", undefined, {
     inviteCode: "test-invite",
     name: "Dev Tenant",
     phone: "555-0101",
     unitRequested: "Unit 1",
     privacyNoticeVersion: "1"
   });
-  assert.equal(access.ok, true);
+  assert.equal(access.ok, true, JSON.stringify(access));
   assert.equal(access.data.status, "Submitted");
   assert.equal(access.data.consent.version, "1");
+  pendingAccessRequestId = access.data.requestId;
   const requestRows = property.getSheetByName("AccessRequests").getLastRow();
-  const retry = request("requestAccess", "tenant@example.test", undefined, {
+  const retry = request("requestAccess", "applicant@example.test", undefined, {
     inviteCode: "test-invite",
     name: "Dev Tenant",
     phone: "555-0101",
@@ -547,14 +568,24 @@ test("tenant role can only pass the three explicitly allowed endpoint gates", ()
   });
   assert.equal(retry.data.requestId, access.data.requestId);
   assert.equal(property.getSheetByName("AccessRequests").getLastRow(), requestRows);
+  const status = request("requestAccess", "applicant@example.test", undefined, {
+    operation: "status",
+    requestId: access.data.requestId
+  });
+  assert.equal(status.data.status, "PENDING");
+  assert.equal(status.data.propertyId, seed.propertyId);
 
-  const consentAttempt = request("acceptConsent", "tenant@example.test", undefined, {
+  const consentAttempt = request("acceptConsent", "applicant@example.test", undefined, {
     privacyNoticeVersion: "1"
   });
-  assert.equal(consentAttempt.error.code, "FORBIDDEN");
+
+  assert.equal(consentAttempt.ok, true);
+  assert.equal(request("whoami", "applicant@example.test").error.code, "FORBIDDEN");
   ["uploadProof", "listMyProofs"].forEach((endpoint) => {
-    const result = request(endpoint, "tenant@example.test");
-    assert.equal(result.error.code, "ENDPOINT_NOT_IMPLEMENTED");
+    const result = request(endpoint, "tenant@example.test", undefined, {}, {
+      clientRequestId: `tenant-${endpoint}`
+    });
+    assert.equal(result.error.code, "TENANT_NOT_FOUND");
   });
   ["whoami", "syncOutbox", "listMyProperties", "readInvoices"].forEach((endpoint) => {
     const result = request(endpoint, "tenant@example.test");
@@ -578,6 +609,346 @@ test("tenant role can only pass the three explicitly allowed endpoint gates", ()
   assert.equal(createProperty.error.code, "FORBIDDEN");
 });
 
+test("access approval creates the tenant only after first manager approval", () => {
+  const adminConsent = request("acceptConsent", "admin@example.test", undefined, {
+    privacyNoticeVersion: "1"
+  }, { clientRequestId: "admin-consent-stage5" });
+  assert.equal(adminConsent.ok, true, JSON.stringify(adminConsent));
+  const unitId = "access-approval-unit";
+  const unit = request("syncTenantBilling", "owner@example.test", undefined, {
+    resourcePath: `properties/${seed.propertyId}/units/${unitId}`,
+    record: {
+      id: unitId,
+      propertyId: seed.propertyId,
+      name: "Unit A",
+      monthlyDefaultRentMinor: 125000,
+      createdAtEpochMillis: 1,
+      updatedAtEpochMillis: 1
+    }
+  }, { clientRequestId: "access-approval-unit-create" });
+  assert.equal(unit.ok, true, JSON.stringify(unit));
+  assert.equal(fakeContext.RentEase.Registry.getMember(
+    fakeContext.RentEase.Registry.getProperty(seed.propertyId),
+    "applicant@example.test"
+  ), null);
+
+  const payload = {
+    requestId: pendingAccessRequestId,
+    unitId,
+    moveInDate: "2026-01-01",
+    moveOutDate: "",
+    rentAmountMinor: 125000,
+    cadence: "MONTHLY",
+    firstDueDate: "2026-01-05",
+    firstPeriodStartDate: "2026-01-01",
+    firstPeriodEndDate: "2026-01-31",
+    effectiveFromDate: "2026-01-01",
+    graceDays: 3,
+    lateFeeAmountMinor: 2500
+  };
+  const requestsSheet = property.getSheetByName("AccessRequests");
+  requestsSheet.beforeNextWrite = () => {
+    request("approveAccessRequest", "admin@example.test", undefined, payload, {
+      clientRequestId: "access-approval-second"
+    });
+  };
+  const approved = request("approveAccessRequest", "owner@example.test", undefined, payload, {
+    clientRequestId: "access-approval-first"
+  });
+  approvedAccessResult = approved.data;
+  const concurrentResult = deferredRequestResults.shift();
+  assert.equal(approved.ok, true, JSON.stringify(approved));
+  assert.equal(concurrentResult.ok, false);
+  assert.equal(concurrentResult.error.code, "ACCESS_REQUEST_ALREADY_REVIEWED");
+  assert.equal(approved.data.status, "APPROVED");
+  assert.equal(
+    fakeContext.RentEase.Registry.getMember(
+      fakeContext.RentEase.Registry.getProperty(seed.propertyId),
+      "applicant@example.test"
+    ).role,
+    "tenant"
+  );
+  const tenantStatus = request("requestAccess", "applicant@example.test", undefined, {
+    operation: "status",
+    requestId: pendingAccessRequestId
+  });
+  assert.equal(tenantStatus.ok, true, JSON.stringify(tenantStatus));
+  assert.equal(tenantStatus.data.status, "APPROVED");
+  const otherConsent = request("acceptConsent", "other@example.test", undefined, {
+    privacyNoticeVersion: "1"
+  }, {
+    clientRequestId: "access-status-other-consent"
+  });
+  assert.equal(otherConsent.ok, true, JSON.stringify(otherConsent));
+  const otherUserStatus = request("requestAccess", "other@example.test", undefined, {
+    operation: "status",
+    requestId: pendingAccessRequestId
+  });
+  assert.equal(otherUserStatus.ok, false);
+  assert.equal(otherUserStatus.error.code, "ACCESS_REQUEST_NOT_FOUND");
+  const inviteSheet = property.getSheetByName("Invites");
+  const inviteHeaders = inviteSheet.getRange(1, 1, 1, inviteSheet.getLastColumn()).getValues()[0];
+  const inviteValues = inviteSheet.getRange(2, 1, 1, inviteSheet.getLastColumn()).getValues()[0];
+  assert.equal(inviteValues[inviteHeaders.indexOf("status")], "ACCEPTED");
+  assert.equal(inviteValues[inviteHeaders.indexOf("reservedByRequestId")], "");
+});
+
+test("tenant proofs upload privately, preserve revisions, and create partial charge payments", () => {
+  const tenantId = approvedAccessResult.tenantId;
+  const tenancyId = approvedAccessResult.tenancyId;
+  const chargeId = "stage5-rent-charge";
+  const charge = {
+    id: chargeId,
+    propertyId: seed.propertyId,
+    tenancyId,
+    scheduleVersionId: `access-${pendingAccessRequestId}-schedule`,
+    occurrenceKey: "stage5-rent-charge-occurrence",
+    kind: "RENT",
+    status: "DRAFT",
+    description: "January rent",
+    amountMinor: 1000,
+    dueDate: "2020-01-31",
+    periodStartDate: "2020-01-01",
+    periodEndDate: "2020-01-31",
+    originalChargeId: null,
+    correctionReason: null,
+    createdAtEpochMillis: 100,
+    postedAtEpochMillis: null
+  };
+  assert.equal(syncBillingRecord("chargeEntries", chargeId, charge, "stage5-charge-draft").ok, true);
+  assert.equal(syncBillingRecord(
+    "chargeTenantAllocations",
+    `${chargeId}_${tenantId}`,
+    {
+      id: `${chargeId}_${tenantId}`,
+      propertyId: seed.propertyId,
+      chargeId,
+      tenantId,
+      amountMinor: 1000
+    },
+    "stage5-charge-allocation"
+  ).ok, true);
+  assert.equal(syncBillingRecord("chargeEntries", chargeId, {
+    ...charge,
+    status: "POSTED",
+    postedAtEpochMillis: 200
+  }, "stage5-charge-post").ok, true);
+
+  const dueSnapshot = request("listMyProofs", "applicant@example.test", undefined, {}, {
+    clientRequestId: "stage5-proof-list-due"
+  });
+  assert.equal(dueSnapshot.ok, true, JSON.stringify(dueSnapshot));
+  assert.equal(dueSnapshot.data.dueOptions.length, 1);
+  assert.deepEqual(Object.keys(dueSnapshot.data.dueOptions[0]).sort(), [
+    "chargeId", "dueDate", "label", "periodLabel"
+  ]);
+  assert.equal("amountMinor" in dueSnapshot.data.dueOptions[0], false);
+
+  const pdfBase64 = Buffer.from("%PDF-1.4\nproof\n%%EOF").toString("base64");
+  const proofPayload = {
+    chargeIds: [chargeId],
+    amountMinor: 700,
+    paidAt: "2020-01-20",
+    method: "BANK_TRANSFER",
+    reference: "TX-STAGE5-001",
+    note: "January rent transfer",
+    files: [{
+      name: "receipt.pdf",
+      mimeType: "application/pdf",
+      contentBase64: pdfBase64
+    }]
+  };
+  const firstProof = request("uploadProof", "applicant@example.test", undefined, proofPayload, {
+    clientRequestId: "stage5-proof-upload-one"
+  });
+  assert.equal(firstProof.ok, true, JSON.stringify(firstProof));
+  const fileCount = property.getSheetByName("ProofFiles").getLastRow();
+  const retryProof = request("uploadProof", "applicant@example.test", undefined, proofPayload, {
+    clientRequestId: "stage5-proof-upload-one"
+  });
+  assert.equal(JSON.stringify(retryProof), JSON.stringify(firstProof));
+  assert.equal(property.getSheetByName("ProofFiles").getLastRow(), fileCount);
+
+  const secondProof = request("uploadProof", "applicant@example.test", undefined, proofPayload, {
+    clientRequestId: "stage5-proof-upload-two"
+  });
+  assert.equal(secondProof.ok, true, JSON.stringify(secondProof));
+  const reviewQueue = request("listPaymentRecords", "owner@example.test", undefined, {}, {
+    clientRequestId: "stage5-proof-review-list"
+  });
+  const duplicate = reviewQueue.data.proofs.find((proof) => proof.id === firstProof.data.proofId);
+  assert.deepEqual(duplicate.duplicateProofIds, [secondProof.data.proofId]);
+
+  const mismatch = request("approveProof", "owner@example.test", undefined, {
+    proofId: firstProof.data.proofId,
+    approvedAmountMinor: 500,
+    allocations: [{ chargeId, amountMinor: 400 }]
+  }, { clientRequestId: "stage5-proof-approve-mismatch" });
+  assert.equal(mismatch.error.code, "PAYMENT_ALLOCATION_TOTAL_MISMATCH");
+  const approved = request("approveProof", "owner@example.test", undefined, {
+    proofId: firstProof.data.proofId,
+    approvedAmountMinor: 500,
+    allocations: [{ chargeId, amountMinor: 500 }]
+  }, { clientRequestId: "stage5-proof-approve-valid" });
+  assert.equal(approved.ok, true, JSON.stringify(approved));
+
+  const invoiceId = "stage5-payment-invoice";
+  const draft = request("saveInvoiceDraft", "owner@example.test", undefined, {
+    invoice: {
+      id: invoiceId,
+      propertyId: seed.propertyId,
+      tenancyId,
+      tenantId,
+      status: "DRAFT",
+      issueDate: "2020-01-01",
+      dueDate: "2020-01-31",
+      coveredStartDate: "2020-01-01",
+      coveredEndDate: "2020-01-31",
+      settings: {
+        template: "CLASSIC",
+        accentColor: "#1565C0",
+        currencyDisplay: "CODE",
+        paperSize: "A4"
+      }
+    },
+    lines: [{ chargeId, tenantId, amountMinor: 1000 }]
+  }, { clientRequestId: "stage5-invoice-draft" });
+  assert.equal(draft.ok, true, JSON.stringify(draft));
+  const issued = request("issueInvoice", "owner@example.test", undefined, {
+    invoiceId
+  }, { clientRequestId: "stage5-invoice-issue" });
+  assert.equal(issued.ok, true, JSON.stringify(issued));
+  const partialStatus = request("listInvoiceRecords", "owner@example.test", undefined, {}, {
+    clientRequestId: "stage5-invoice-partial-status"
+  }).data.records.invoices.find((invoice) => invoice.id === invoiceId);
+  assert.equal(partialStatus.paymentStatus, "OVERDUE");
+  assert.equal(partialStatus.outstandingAmountMinor, 500);
+
+  const requested = request("requestProofResubmission", "owner@example.test", undefined, {
+    proofId: secondProof.data.proofId,
+    reason: "Please attach a clearer receipt."
+  }, { clientRequestId: "stage5-proof-resubmit-request" });
+  assert.equal(requested.data.status, "RESUBMISSION_REQUESTED");
+  const resubmitted = request("uploadProof", "applicant@example.test", undefined, {
+    ...proofPayload,
+    supersedesProofId: secondProof.data.proofId
+  }, { clientRequestId: "stage5-proof-upload-revision" });
+  assert.equal(resubmitted.ok, true, JSON.stringify(resubmitted));
+  assert.equal(resubmitted.data.revisionNumber, 2);
+  const submissions = request("listMyProofs", "applicant@example.test", undefined, {}, {
+    clientRequestId: "stage5-proof-list-history"
+  }).data.proofs;
+  assert.equal(submissions.some((proof) =>
+    proof.id === secondProof.data.proofId &&
+    proof.status === "RESUBMISSION_REQUESTED" &&
+    proof.rejectionReason === "Please attach a clearer receipt."
+  ), true);
+  assert.equal(submissions.some((proof) =>
+    proof.id === resubmitted.data.proofId && proof.revisionNumber === 2
+  ), true);
+
+  const cash = request("recordCashPayment", "admin@example.test", undefined, {
+    tenantId,
+    tenancyId,
+    amountMinor: 500,
+    paidAt: "2020-01-31",
+    allocations: [{ chargeId, amountMinor: 500 }],
+    note: "Cash remainder"
+  }, { clientRequestId: "stage5-cash-payment" });
+  assert.equal(cash.ok, true, JSON.stringify(cash));
+  const paidStatus = request("listInvoiceRecords", "owner@example.test", undefined, {}, {
+    clientRequestId: "stage5-invoice-paid-status"
+  }).data.records.invoices.find((invoice) => invoice.id === invoiceId);
+  assert.equal(paidStatus.paymentStatus, "PAID");
+  assert.equal(paidStatus.outstandingAmountMinor, 0);
+});
+
+test("late fees are assessed once and split proportionally by unpaid tenant share", () => {
+  const secondTenantId = "stage5-shared-tenant";
+  assert.equal(syncBillingRecord("tenants", secondTenantId, {
+    id: secondTenantId,
+    propertyId: seed.propertyId,
+    displayName: "Shared Tenant",
+    email: "shared@example.test",
+    phone: "",
+    createdAtEpochMillis: 100,
+    updatedAtEpochMillis: 100
+  }, "stage5-shared-tenant-create").ok, true);
+  const sharedLinkId = "stage5-shared-link";
+  assert.equal(syncBillingRecord("tenancyTenantLinks", sharedLinkId, {
+    id: sharedLinkId,
+    propertyId: seed.propertyId,
+    tenancyId: approvedAccessResult.tenancyId,
+    tenantId: secondTenantId,
+    moveInDate: "2026-01-01",
+    moveOutDate: null
+  }, "stage5-shared-link-create").ok, true);
+
+  const chargeId = "stage5-shared-overdue-charge";
+  const scheduleVersionId = `access-${pendingAccessRequestId}-schedule`;
+  const charge = {
+    id: chargeId,
+    propertyId: seed.propertyId,
+    tenancyId: approvedAccessResult.tenancyId,
+    scheduleVersionId,
+    occurrenceKey: "stage5-shared-overdue-occurrence",
+    kind: "RENT",
+    status: "DRAFT",
+    description: "Shared rent",
+    amountMinor: 1000,
+    dueDate: "2020-01-31",
+    periodStartDate: "2020-01-01",
+    periodEndDate: "2020-01-31",
+    originalChargeId: null,
+    correctionReason: null,
+    createdAtEpochMillis: 100,
+    postedAtEpochMillis: null
+  };
+  assert.equal(syncBillingRecord("chargeEntries", chargeId, charge, "stage5-shared-charge-draft").ok, true);
+  [
+    { tenantId: approvedAccessResult.tenantId, amountMinor: 700 },
+    { tenantId: secondTenantId, amountMinor: 300 }
+  ].forEach((allocation, index) => {
+    const id = `${chargeId}-${allocation.tenantId}`;
+    assert.equal(syncBillingRecord("chargeTenantAllocations", id, {
+      id,
+      propertyId: seed.propertyId,
+      chargeId,
+      ...allocation
+    }, `stage5-shared-allocation-${index}`).ok, true);
+  });
+  assert.equal(syncBillingRecord("chargeEntries", chargeId, {
+    ...charge,
+    status: "POSTED",
+    postedAtEpochMillis: 200
+  }, "stage5-shared-charge-post").ok, true);
+  const partialPayment = request("recordCashPayment", "owner@example.test", undefined, {
+    tenantId: approvedAccessResult.tenantId,
+    tenancyId: approvedAccessResult.tenancyId,
+    amountMinor: 400,
+    paidAt: "2020-02-01",
+    allocations: [{ chargeId, amountMinor: 400 }]
+  }, { clientRequestId: "stage5-shared-partial-payment" });
+  assert.equal(partialPayment.ok, true, JSON.stringify(partialPayment));
+
+  const mapping = fakeContext.RentEase.Registry.getProperty(seed.propertyId);
+  const assessed = fakeContext.RentEase.Payments.assessLateFees(mapping);
+  assert.deepEqual(Array.from(assessed.assessedChargeIds), [`latefee-${chargeId}`]);
+  const allocations = property.getSheetByName("ChargeAllocations");
+  const rows = allocations.getRange(1, 1, allocations.getLastRow(), allocations.getLastColumn()).getValues();
+  const headers = rows[0];
+  const lateFeeRows = rows.slice(1).filter((row) =>
+    row[headers.indexOf("chargeId")] === `latefee-${chargeId}`
+  );
+  assert.equal(lateFeeRows.length, 2);
+  assert.deepEqual(
+    lateFeeRows.map((row) => row[headers.indexOf("amountMinor")]).sort((a, b) => a - b),
+    [1250, 1250]
+  );
+  const retry = fakeContext.RentEase.Payments.assessLateFees(mapping);
+  assert.equal(retry.assessedChargeIds.length, 0);
+});
+
 test("unregistered endpoints fail closed for managers and viewers", () => {
   ["owner@example.test", "admin@example.test", "viewer@example.test"].forEach((email) => {
     tokenInfo = { status: 200, claims: claims(email) };
@@ -596,6 +967,8 @@ test("unregistered endpoints fail closed for managers and viewers", () => {
 test("consent alone does not grant property access", () => {
   const consent = request("acceptConsent", "unregistered@example.test", undefined, {
     privacyNoticeVersion: "1"
+  }, {
+    clientRequestId: "unregistered-consent"
   });
   assert.equal(consent.ok, true);
   const result = request("whoami", "unregistered@example.test");
@@ -1157,7 +1530,7 @@ test("property CRUD persists approved fields and provisions a per-property sprea
   assert.equal(updated.data.street, "");
 });
 
-test("property spreadsheet schema migrates approved address and invite recipient columns", () => {
+test("property spreadsheet schema migrates approved address and invite reservation columns", () => {
   const legacyProperties = sheetFromRows([
     common.concat(["propertyId", "name", "currencyCode", "timeZoneId"])
   ], "Properties");
@@ -1181,8 +1554,8 @@ test("property spreadsheet schema migrates approved address and invite recipient
     legacyProperties.rows[0].slice(-5),
     ["street", "city", "region", "postalCode", "archivedAtEpochMillis"]
   );
-  assert.equal(legacyInvites.rows[0].at(-1), "email");
-  assert.equal(settings.rows[1][6], 4);
+  assert.equal(legacyInvites.rows[0].at(-1), "reservedByRequestId");
+  assert.equal(settings.rows[1][6], 5);
 });
 
 test("schema v2 migration appends tenant and billing columns without moving existing data", () => {
@@ -1218,7 +1591,7 @@ test("schema v2 migration appends tenant and billing columns without moving exis
   assert.equal(tenants.rows[0].at(-1), "updatedAtEpochMillis");
   assert.equal(charges.rows[1][5], "tenancy-1");
   assert.equal(charges.rows[0].at(-1), "postedAtEpochMillis");
-  assert.equal(settings.rows[1][6], 4);
+  assert.equal(settings.rows[1][6], 5);
 });
 
 test("schema v3 migration appends invoice fields and preserves existing values", () => {
@@ -1254,7 +1627,72 @@ test("schema v3 migration appends invoice fields and preserves existing values",
   assert.equal(invoices.rows[0].at(-1), "updatedAtEpochMillis");
   assert.equal(lines.rows[1][8], 1000);
   assert.equal(lines.rows[0].at(-1), "description");
-  assert.equal(settings.rows[1][6], 4);
+  assert.equal(settings.rows[1][6], 5);
+});
+
+test("schema v4 migration adds Stage 5 columns and preserves pending access history", () => {
+  const accessRequests = sheetFromRows([
+    common.concat([
+      "email", "name", "phone", "unitRequested", "inviteId", "status", "clientRequestId",
+      "privacyNoticeVersion", "privacyAcceptedAt"
+    ]),
+    ["request-legacy", "2026-01-01", "2026-01-01", "system", false,
+      "legacy@example.test", "Legacy Tenant", "", "Unit A", "invite-legacy",
+      "Submitted", "legacy-request", "1", "2026-01-01T00:00:00.000Z"]
+  ], "AccessRequests");
+  const invites = sheetFromRows([
+    common.concat(["codeHash", "role", "expiresAt", "status", "email"]),
+    ["invite-legacy", "2026-01-01", "2026-01-01", "system", false,
+      "deadbeef", "tenant", new Date(Date.now() + 86400000), "ACCEPTED", "legacy@example.test"]
+  ], "Invites");
+  const rentSchedules = sheetFromRows([
+    common.concat([
+      "seriesId", "tenancyId", "amountPerCycleMinor", "cadence", "firstDueDate",
+      "firstPeriodStartDate", "firstPeriodEndDate", "effectiveFromDate", "effectiveToDate",
+      "createdAtEpochMillis"
+    ]),
+    ["schedule-legacy", "2026-01-01", "2026-01-01", "system", false,
+      "series-legacy", "tenancy-legacy", 125000, "MONTHLY", "2026-01-05",
+      "2026-01-01", "2026-01-31", "2026-01-01", "", 100]
+  ], "RentScheduleVersions");
+  const payments = sheetFromRows([
+    common.concat(["tenantId", "amountMinor", "paidAt", "method", "status"])
+  ], "Payments");
+  const paymentProofs = sheetFromRows([
+    common.concat(["tenantId", "amountMinor", "paidAt", "method", "status"])
+  ], "PaymentProofs");
+  const notifications = sheetFromRows([
+    common.concat(["email", "kind", "message", "readAt"])
+  ], "Notifications");
+  const settings = sheetFromRows([
+    common.concat(["key", "value"]),
+    ["schema-version", "2026-01-01", "2026-01-01", "system", false, "schemaVersion", 4]
+  ], "Settings");
+  const migrationSheet = new FakeSpreadsheet(new Map([
+    ["AccessRequests", accessRequests],
+    ["Invites", invites],
+    ["RentScheduleVersions", rentSchedules],
+    ["Payments", payments],
+    ["PaymentProofs", paymentProofs],
+    ["Notifications", notifications],
+    ["Settings", settings]
+  ]), "migration-v4-sheet");
+  sheetStore.set("migration-v4-sheet", migrationSheet);
+
+  fakeContext.RentEase.Registry.initializePropertySpreadsheet("migration-v4-sheet");
+
+  assert.equal(accessRequests.rows[1][10], "PENDING");
+  assert.equal(accessRequests.rows[1][6], "Legacy Tenant");
+  assert.equal(invites.rows[1][8], "PENDING");
+  assert.equal(invites.rows[1][10], "request-legacy");
+  assert.equal(rentSchedules.rows[1][9], "2026-01-05");
+  assert.equal(rentSchedules.rows[0].at(-1), "lateFeeAmountMinor");
+  assert.equal(payments.rows[0][10], "tenancyId");
+  assert.equal(paymentProofs.rows[0][10], "tenancyId");
+  assert.equal(notifications.rows[0].at(-1), "updatedAtEpochMillis");
+  assert.ok(migrationSheet.getSheetByName("ProofFiles"));
+  assert.ok(migrationSheet.getSheetByName("PaymentAllocations"));
+  assert.equal(settings.rows[1][6], 5);
 });
 
 test("owner/admin role grants and email-bound single-use invites are enforced", () => {

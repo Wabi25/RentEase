@@ -85,6 +85,21 @@ RentEase.Registry = (function () {
     return mapping;
   }
 
+  function listActivePropertyMappings() {
+    var sheet = getRegistrySpreadsheet().getSheetByName(RentEase.Schema.REGISTRY_PROPERTIES);
+    if (!sheet) throw apiError("REGISTRY_NOT_READY", "Registry Properties tab is missing.", 503);
+    return readRows(sheet).filter(function (row) {
+      return String(row.deleted).toLowerCase() !== "true";
+    }).map(function (row) {
+      return {
+        propertyId: String(row.propertyId),
+        spreadsheetId: String(row.spreadsheetId),
+        driveFolderId: String(row.driveFolderId),
+        ownerEmail: normalizeEmail(row.ownerEmail)
+      };
+    });
+  }
+
   function getMember(mapping, email) {
     var spreadsheet = SpreadsheetApp.openById(mapping.spreadsheetId);
     var sheet = spreadsheet.getSheetByName("Members");
@@ -224,22 +239,32 @@ RentEase.Registry = (function () {
     return invite;
   }
 
-  function createAccessRequestUnderLock(mapping, request, actor, invite, clientRequestId) {
+  function createAccessRequestUnderLock(mapping, request, actor, clientRequestId) {
     var spreadsheet = SpreadsheetApp.openById(mapping.spreadsheetId);
     var sheet = spreadsheet.getSheetByName("AccessRequests");
     if (!sheet) throw apiError("PROPERTY_NOT_READY", "Property AccessRequests tab is missing.", 503);
-    var existing = readRows(sheet).find(function (row) {
-      return row.clientRequestId === clientRequestId;
+    var requests = readRows(sheet);
+    var existing = requests.find(function (row) {
+      return String(row.clientRequestId) === String(clientRequestId);
     });
     var consent = recordConsentUnderLock(actor.email, actor.displayName, request.privacyNoticeVersion);
     if (existing) {
       if (normalizeEmail(existing.email) !== actor.email) {
         throw apiError("IDEMPOTENCY_CONFLICT", "clientRequestId belongs to another user.", 409);
       }
-      updateInviteStatus(mapping, invite.id, "ACCEPTED", actor.email);
-      return { requestId: existing.id, status: existing.status, consent: consent };
+      return { requestId: existing.id, status: "Submitted", consent: consent };
     }
 
+    var pending = requests.find(function (row) {
+      return normalizeEmail(row.email) === actor.email &&
+        String(row.status).toUpperCase() === "PENDING" &&
+        String(row.deleted).toLowerCase() !== "true";
+    });
+    if (pending) {
+      return { requestId: pending.id, status: "Submitted", consent: consent };
+    }
+
+    var invite = getActiveInvite(mapping, request.inviteCode, actor.email, ["tenant"]);
     var now = new Date().toISOString();
     var requestId = Utilities.getUuid();
     var columns = RentEase.Schema.headersFor("AccessRequests");
@@ -254,18 +279,27 @@ RentEase.Registry = (function () {
       phone: String(request.phone || "").trim(),
       unitRequested: String(request.unitRequested || "").trim(),
       inviteId: String(invite.id || ""),
-      status: "Submitted",
+      status: "PENDING",
       clientRequestId: clientRequestId,
       privacyNoticeVersion: consent.version,
-      privacyAcceptedAt: consent.acceptedAt
+      privacyAcceptedAt: consent.acceptedAt,
+      reviewedBy: "",
+      reviewedAtEpochMillis: "",
+      rejectionReason: ""
     };
     sheet.getRange(sheet.getLastRow() + 1, 1, 1, columns.length)
       .setValues([columns.map(function (column) { return valuesByHeader[column]; })]);
-    updateInviteStatus(mapping, invite.id, "ACCEPTED", actor.email);
+    updateInviteStatus(mapping, invite.id, "PENDING", actor.email, requestId);
+    RentEase.Notifications.notifyPropertyMembers(
+      mapping,
+      "ACCESS_REQUEST",
+      requestId,
+      String(request.name || "").trim() + " requested tenant access."
+    );
     return { requestId: requestId, status: "Submitted", consent: consent };
   }
 
-  function updateInviteStatus(mapping, inviteId, status, actorEmail) {
+  function updateInviteStatus(mapping, inviteId, status, actorEmail, reservedByRequestId) {
     var sheet = SpreadsheetApp.openById(mapping.spreadsheetId).getSheetByName("Invites");
     if (!sheet) throw apiError("PROPERTY_NOT_READY", "Property Invites tab is missing.", 503);
     var rowNumber = findRowNumber(sheet, "id", inviteId);
@@ -275,10 +309,44 @@ RentEase.Registry = (function () {
     var valuesByHeader = {};
     headers.forEach(function (header, index) { valuesByHeader[header] = rows[0][index]; });
     valuesByHeader.status = status;
+    valuesByHeader.reservedByRequestId = status === "PENDING"
+      ? String(reservedByRequestId || "")
+      : "";
     valuesByHeader.updatedAt = new Date().toISOString();
     valuesByHeader.updatedBy = actorEmail;
     sheet.getRange(rowNumber, 1, 1, headers.length)
       .setValues([headers.map(function (header) { return valuesByHeader[header]; })]);
+  }
+
+  function getReservedAccessInvite(mapping, inviteId, requestId) {
+    var sheet = SpreadsheetApp.openById(mapping.spreadsheetId).getSheetByName("Invites");
+    if (!sheet) throw apiError("PROPERTY_NOT_READY", "Property Invites tab is missing.", 503);
+    var invite = readRows(sheet).find(function (row) {
+      return String(row.id) === String(inviteId) &&
+        String(row.deleted).toLowerCase() !== "true";
+    });
+    if (!invite ||
+        String(invite.status).toUpperCase() !== "PENDING" ||
+        String(invite.reservedByRequestId) !== String(requestId)) {
+      throw apiError("ACCESS_INVITE_STATE_INVALID", "The invitation is no longer reserved for this access request.", 409);
+    }
+    return invite;
+  }
+
+  function completeAccessInvite(mapping, inviteId, requestId, status, actorEmail) {
+    var sheet = SpreadsheetApp.openById(mapping.spreadsheetId).getSheetByName("Invites");
+    if (!sheet) throw apiError("PROPERTY_NOT_READY", "Property Invites tab is missing.", 503);
+    var invite = readRows(sheet).find(function (row) {
+      return String(row.id) === String(inviteId) &&
+        String(row.deleted).toLowerCase() !== "true";
+    });
+    if (!invite) throw apiError("INVITE_NOT_FOUND", "Invitation was not found.", 404);
+    if (String(invite.status).toUpperCase() === String(status).toUpperCase() &&
+        !String(invite.reservedByRequestId || "")) return;
+    if (String(status).toUpperCase() === "ACTIVE" &&
+        String(invite.status).toUpperCase() === "REVOKED") return;
+    getReservedAccessInvite(mapping, inviteId, requestId);
+    updateInviteStatus(mapping, inviteId, status, actorEmail);
   }
 
   function findRowNumber(sheet, headerName, value) {
@@ -338,6 +406,8 @@ RentEase.Registry = (function () {
         migratePropertySchemaV2ToV3(spreadsheet);
       } else if (version === 3) {
         migratePropertySchemaV3ToV4(spreadsheet);
+      } else if (version === 4) {
+        migratePropertySchemaV4ToV5(spreadsheet);
       } else {
         throw new Error("Property spreadsheet schema version is not supported.");
       }
@@ -382,6 +452,55 @@ RentEase.Registry = (function () {
     appendSchemaColumnsIfPresent(spreadsheet, "Invoices", RentEase.Schema.headersFor("Invoices"));
     appendSchemaColumnsIfPresent(spreadsheet, "InvoiceLines", RentEase.Schema.headersFor("InvoiceLines"));
     appendSchemaColumnsIfPresent(spreadsheet, "Counters", RentEase.Schema.headersFor("Counters"));
+  }
+
+  function migratePropertySchemaV4ToV5(spreadsheet) {
+    [
+      "Invites",
+      "AccessRequests",
+      "RentScheduleVersions",
+      "Payments",
+      "PaymentProofs",
+      "Notifications"
+    ].forEach(function (name) {
+      appendSchemaColumnsIfPresent(spreadsheet, name, RentEase.Schema.headersFor(name));
+    });
+    normalizeLegacyAccessRequests(spreadsheet);
+  }
+
+  function normalizeLegacyAccessRequests(spreadsheet) {
+    var requestsSheet = spreadsheet.getSheetByName("AccessRequests");
+    var invitesSheet = spreadsheet.getSheetByName("Invites");
+    if (!requestsSheet || !invitesSheet) return;
+    var inviteIds = readRows(invitesSheet).map(function (invite) { return String(invite.id); });
+    readRows(requestsSheet).forEach(function (request) {
+      if (String(request.status).toLowerCase() !== "submitted" ||
+          String(request.deleted).toLowerCase() === "true") return;
+      writeRowById(requestsSheet, request.id, {
+        status: "PENDING",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "schema-migration"
+      });
+      if (request.inviteId && inviteIds.indexOf(String(request.inviteId)) >= 0) {
+        writeRowById(invitesSheet, request.inviteId, {
+          status: "PENDING",
+          reservedByRequestId: String(request.id),
+          updatedAt: new Date().toISOString(),
+          updatedBy: "schema-migration"
+        });
+      }
+    });
+  }
+
+  function writeRowById(sheet, id, changes) {
+    var rowNumber = findRowNumber(sheet, "id", id);
+    var values = sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn()).getValues()[0];
+    var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+    var record = {};
+    headers.forEach(function (header, index) { record[header] = values[index]; });
+    Object.keys(changes).forEach(function (key) { record[key] = changes[key]; });
+    sheet.getRange(rowNumber, 1, 1, headers.length)
+      .setValues([headers.map(function (header) { return record[header]; })]);
   }
 
   function appendSchemaColumnsIfPresent(spreadsheet, name, headers) {
@@ -454,6 +573,7 @@ RentEase.Registry = (function () {
   return {
     getRegistrySpreadsheet: getRegistrySpreadsheet,
     getProperty: getProperty,
+    listActivePropertyMappings: listActivePropertyMappings,
     getMember: getMember,
     getMemberRolesAcrossProperties: getMemberRolesAcrossProperties,
     getUserConsent: getUserConsent,
@@ -463,6 +583,8 @@ RentEase.Registry = (function () {
     getActiveInvite: getActiveInvite,
     createAccessRequestUnderLock: createAccessRequestUnderLock,
     updateInviteStatus: updateInviteStatus,
+    getReservedAccessInvite: getReservedAccessInvite,
+    completeAccessInvite: completeAccessInvite,
     initializePropertySpreadsheet: initializePropertySpreadsheet,
     initializeRegistrySpreadsheet: initializeRegistrySpreadsheet,
     registerProperty: registerProperty,

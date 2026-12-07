@@ -1,7 +1,7 @@
 var RentEase = RentEase || {};
 
 RentEase.Schema = {
-  VERSION: 4,
+  VERSION: 5,
   REGISTRY_PROPERTIES: "Properties",
   REGISTRY_USERS: "Users",
   REGISTRY_REQUESTS: "ClientRequests",
@@ -42,7 +42,7 @@ RentEase.Schema = {
       "archivedAtEpochMillis"
     ],
     Members: ["email", "displayName", "role"],
-    Invites: ["codeHash", "role", "expiresAt", "status", "email"],
+    Invites: ["codeHash", "role", "expiresAt", "status", "email", "reservedByRequestId"],
     AccessRequests: [
       "email",
       "name",
@@ -52,7 +52,14 @@ RentEase.Schema = {
       "status",
       "clientRequestId",
       "privacyNoticeVersion",
-      "privacyAcceptedAt"
+      "privacyAcceptedAt",
+      "unitId",
+      "tenantId",
+      "tenancyId",
+      "reviewedBy",
+      "reviewedAtEpochMillis",
+      "rejectionReason",
+      "reviewClientRequestId"
     ],
     Units: ["name", "monthlyDefaultRentMinor", "createdAtEpochMillis", "updatedAtEpochMillis"],
     Tenants: [
@@ -89,7 +96,9 @@ RentEase.Schema = {
       "firstPeriodEndDate",
       "effectiveFromDate",
       "effectiveToDate",
-      "createdAtEpochMillis"
+      "createdAtEpochMillis",
+      "graceDays",
+      "lateFeeAmountMinor"
     ],
     AdditionalChargeRuleVersions: [
       "seriesId",
@@ -138,8 +147,63 @@ RentEase.Schema = {
     ],
     InvoiceLines: ["invoiceId", "chargeId", "tenantId", "amountMinor", "description"],
     Counters: ["propertyId", "year", "nextValue"],
-    Payments: ["tenantId", "amountMinor", "paidAt", "method", "status"],
-    PaymentProofs: ["tenantId", "amountMinor", "paidAt", "method", "status"],
+    Payments: [
+      "tenantId",
+      "amountMinor",
+      "paidAt",
+      "method",
+      "status",
+      "tenancyId",
+      "reference",
+      "note",
+      "source",
+      "sourceProofId",
+      "createdAtEpochMillis",
+      "updatedAtEpochMillis"
+    ],
+    PaymentProofs: [
+      "tenantId",
+      "amountMinor",
+      "paidAt",
+      "method",
+      "status",
+      "tenancyId",
+      "submissionGroupId",
+      "revisionNumber",
+      "supersedesProofId",
+      "clientRequestId",
+      "chargeIdsJson",
+      "reference",
+      "note",
+      "reviewedBy",
+      "reviewedAtEpochMillis",
+      "rejectionReason",
+      "approvedAmountMinor",
+      "paymentId",
+      "attachmentsDeletedAtEpochMillis",
+      "createdAtEpochMillis",
+      "updatedAtEpochMillis"
+    ],
+    ProofFiles: [
+      "proofId",
+      "driveFileId",
+      "mimeType",
+      "sizeBytes",
+      "sha256",
+      "originalName",
+      "deletedAtEpochMillis",
+      "createdAtEpochMillis",
+      "updatedAtEpochMillis"
+    ],
+    PaymentAllocations: [
+      "paymentId",
+      "chargeId",
+      "tenantId",
+      "amountMinor",
+      "reversalOfAllocationId",
+      "createdAtEpochMillis",
+      "updatedAtEpochMillis"
+    ],
     Expenses: ["categoryId", "vendorId", "amountMinor", "date"],
     RecurringExpenses: ["categoryId", "vendorId", "amountMinor", "cadence"],
     Categories: ["name", "kind"],
@@ -147,7 +211,16 @@ RentEase.Schema = {
     MaintenanceRequests: ["unitId", "tenantId", "description", "status"],
     MeterReadings: ["unitId", "meterType", "reading", "readAt"],
     Settings: ["key", "value"],
-    Notifications: ["email", "kind", "message", "readAt"],
+    Notifications: [
+      "email",
+      "kind",
+      "message",
+      "readAt",
+      "recordType",
+      "recordId",
+      "createdAtEpochMillis",
+      "updatedAtEpochMillis"
+    ],
     AuditLog: ["actorEmail", "action", "recordType", "recordId", "details"],
     ClientRequests: ["clientRequestId", "endpoint", "actorEmail", "requestHash", "responseJson"]
   }

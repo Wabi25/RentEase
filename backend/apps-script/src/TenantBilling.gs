@@ -27,7 +27,7 @@ RentEase.TenantBilling = (function () {
       fields: [
         "seriesId", "tenancyId", "amountPerCycleMinor", "cadence", "firstDueDate",
         "firstPeriodStartDate", "firstPeriodEndDate", "effectiveFromDate", "effectiveToDate",
-        "createdAtEpochMillis"
+        "createdAtEpochMillis", "graceDays", "lateFeeAmountMinor"
       ]
     },
     additionalChargeRuleVersions: {
@@ -266,6 +266,15 @@ RentEase.TenantBilling = (function () {
       requireIsoDate(record.firstPeriodEndDate, "firstPeriodEndDate");
       requireIsoDate(record.effectiveFromDate, "effectiveFromDate");
       optionalIsoDate(record.effectiveToDate, "effectiveToDate");
+      if (record.graceDays != null && record.graceDays !== "") {
+        var graceDays = Number(record.graceDays);
+        if (!Number.isSafeInteger(graceDays) || graceDays < 0 || graceDays > 365) {
+          invalid("Grace days must be between 0 and 365.");
+        }
+      }
+      if (record.lateFeeAmountMinor != null && record.lateFeeAmountMinor !== "") {
+        nonNegativeInteger(record.lateFeeAmountMinor, "lateFeeAmountMinor");
+      }
       if (record.firstPeriodEndDate < record.firstPeriodStartDate) invalid("First rent period is invalid.");
       assertVersionUpdate(existing, record, ["effectiveToDate"], timeZoneId);
       return;
