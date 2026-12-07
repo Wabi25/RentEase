@@ -55,9 +55,22 @@ class DatabaseMigrationTest {
         ).close()
     }
 
+    @Test
+    fun migratesVersionFourDatabaseToTenantPaymentsCacheSchema() {
+        helper.createDatabase(TEST_DATABASE_V4, 4).close()
+
+        helper.runMigrationsAndValidate(
+            TEST_DATABASE_V4,
+            5,
+            true,
+            RentEaseDatabase.MIGRATION_4_5,
+        ).close()
+    }
+
     private companion object {
         const val TEST_DATABASE = "rentease-migration-test"
         const val TEST_DATABASE_V2 = "rentease-migration-v2-test"
         const val TEST_DATABASE_V3 = "rentease-migration-v3-test"
+        const val TEST_DATABASE_V4 = "rentease-migration-v4-test"
     }
 }

@@ -25,6 +25,9 @@ sealed interface AppAuthenticationState {
         val user: AuthUser,
         val requiresConsent: Boolean,
         val tenantAccessPending: Boolean,
+        val tenantAccessGranted: Boolean,
+        val tenantPropertyId: String?,
+        val accessRequestRejectionReason: String?,
     ) : AppAuthenticationState
 }
 
@@ -48,6 +51,9 @@ class RentEaseViewModel @Inject constructor(
                         user = it,
                         requiresConsent = consents[it.id]?.version != currentPrivacyNoticeVersion(),
                         tenantAccessPending = consents[it.id]?.accessRequestPending == true,
+                        tenantAccessGranted = consents[it.id]?.tenantAccessGranted == true,
+                        tenantPropertyId = consents[it.id]?.accessRequestPropertyId,
+                        accessRequestRejectionReason = consents[it.id]?.accessRequestRejectionReason,
                     )
                 } ?: AppAuthenticationState.SignedOut
             }.collect { nextState ->

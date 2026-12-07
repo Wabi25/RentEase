@@ -33,6 +33,10 @@ class LocalPrivacyConsentRepository @Inject constructor(
             .putString("$key.version", consent.version)
             .putString("$key.accepted_at", consent.acceptedAt)
             .putBoolean("$key.access_request_pending", consent.accessRequestPending)
+            .putString("$key.access_request_id", consent.accessRequestId)
+            .putString("$key.access_request_property_id", consent.accessRequestPropertyId)
+            .putString("$key.access_request_rejection_reason", consent.accessRequestRejectionReason)
+            .putBoolean("$key.tenant_access_granted", consent.tenantAccessGranted)
             .apply()
         consents.value = consents.value + (userId to consent)
     }
@@ -43,6 +47,10 @@ class LocalPrivacyConsentRepository @Inject constructor(
             .remove("$key.version")
             .remove("$key.accepted_at")
             .remove("$key.access_request_pending")
+            .remove("$key.access_request_id")
+            .remove("$key.access_request_property_id")
+            .remove("$key.access_request_rejection_reason")
+            .remove("$key.tenant_access_granted")
             .apply()
         consents.value = consents.value - userId
     }
@@ -61,7 +69,31 @@ class LocalPrivacyConsentRepository @Inject constructor(
                 "$CONSENT_PREFIX$encodedUserId$ACCESS_REQUEST_PENDING_SUFFIX",
                 false,
             )
-            userId to PrivacyConsent(version, acceptedAt, accessRequestPending)
+            val accessRequestId = preferences.getString(
+                "$CONSENT_PREFIX$encodedUserId$ACCESS_REQUEST_ID_SUFFIX",
+                null,
+            )
+            val accessRequestPropertyId = preferences.getString(
+                "$CONSENT_PREFIX$encodedUserId$ACCESS_REQUEST_PROPERTY_ID_SUFFIX",
+                null,
+            )
+            val rejectionReason = preferences.getString(
+                "$CONSENT_PREFIX$encodedUserId$ACCESS_REQUEST_REJECTION_REASON_SUFFIX",
+                null,
+            )
+            val tenantAccessGranted = preferences.getBoolean(
+                "$CONSENT_PREFIX$encodedUserId$TENANT_ACCESS_GRANTED_SUFFIX",
+                false,
+            )
+            userId to PrivacyConsent(
+                version = version,
+                acceptedAt = acceptedAt,
+                accessRequestPending = accessRequestPending,
+                accessRequestId = accessRequestId,
+                accessRequestPropertyId = accessRequestPropertyId,
+                accessRequestRejectionReason = rejectionReason,
+                tenantAccessGranted = tenantAccessGranted,
+            )
         }
         .toMap()
 
@@ -79,6 +111,10 @@ class LocalPrivacyConsentRepository @Inject constructor(
         const val VERSION_SUFFIX = ".version"
         const val ACCEPTED_AT_SUFFIX = ".accepted_at"
         const val ACCESS_REQUEST_PENDING_SUFFIX = ".access_request_pending"
+        const val ACCESS_REQUEST_ID_SUFFIX = ".access_request_id"
+        const val ACCESS_REQUEST_PROPERTY_ID_SUFFIX = ".access_request_property_id"
+        const val ACCESS_REQUEST_REJECTION_REASON_SUFFIX = ".access_request_rejection_reason"
+        const val TENANT_ACCESS_GRANTED_SUFFIX = ".tenant_access_granted"
     }
 }
 

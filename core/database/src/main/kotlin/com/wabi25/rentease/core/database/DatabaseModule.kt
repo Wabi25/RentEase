@@ -20,6 +20,7 @@ object DatabaseModule {
                 RentEaseDatabase.MIGRATION_1_2,
                 RentEaseDatabase.MIGRATION_2_3,
                 RentEaseDatabase.MIGRATION_3_4,
+                RentEaseDatabase.MIGRATION_4_5,
             )
             .build()
 
@@ -83,4 +84,7 @@ object DatabaseModule {
 
     @Provides
     fun provideInvoiceAssetDao(database: RentEaseDatabase): InvoiceAssetDao = database.invoiceAssetDao()
+
+    @Provides
+    fun provideBackendCacheDao(database: RentEaseDatabase): BackendCacheDao = database.backendCacheDao()
 }

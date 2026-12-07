@@ -6,6 +6,10 @@ data class PrivacyConsent(
     val version: String,
     val acceptedAt: String,
     val accessRequestPending: Boolean = false,
+    val accessRequestId: String? = null,
+    val accessRequestPropertyId: String? = null,
+    val accessRequestRejectionReason: String? = null,
+    val tenantAccessGranted: Boolean = false,
 )
 
 interface PrivacyConsentRepository {

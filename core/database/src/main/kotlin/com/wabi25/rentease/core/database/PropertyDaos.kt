@@ -146,6 +146,17 @@ interface SyncOutboxDao {
         """
         SELECT * FROM sync_outbox
         WHERE ownerUserId = :userId
+          AND resourcePath LIKE 'properties/%/tenantProofUploads/%'
+        ORDER BY sequence
+        LIMIT :limit
+        """,
+    )
+    suspend fun getPendingTenantProofUploads(userId: String, limit: Int = 100): List<SyncOutboxEntity>
+
+    @Query(
+        """
+        SELECT * FROM sync_outbox
+        WHERE ownerUserId = :userId
           AND resourcePath LIKE 'users/%/propertyMembers/%'
         ORDER BY sequence
         LIMIT :limit

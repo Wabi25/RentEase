@@ -19,7 +19,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -173,7 +175,7 @@ fun PrivacyConsentScreen(
             }
         }
         Spacer(Modifier.height(8.dp))
-        androidx.compose.material3.TextButton(
+        TextButton(
             onClick = onSignOut,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
@@ -185,8 +187,18 @@ fun PrivacyConsentScreen(
 @Composable
 fun TenantAccessPendingRoute(
     user: AuthUser,
+    rejectionReason: String?,
+    onRetryRequest: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val viewModel: TenantAccessStatusViewModel = hiltViewModel()
+    val status by viewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(user.id) {
+        while (true) {
+            viewModel.refresh(user)
+            kotlinx.coroutines.delay(30_000)
+        }
+    }
     RentEaseTheme {
         Column(
             modifier = Modifier
@@ -195,13 +207,37 @@ fun TenantAccessPendingRoute(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Access request submitted", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                if (rejectionReason == null) "Access request submitted" else "Access request not approved",
+                style = MaterialTheme.typography.headlineMedium,
+            )
             Spacer(Modifier.height(16.dp))
             Text(
                 "Your privacy notice acceptance is recorded. A property manager must approve " +
                     "your request before tenant features become available.",
                 style = MaterialTheme.typography.bodyLarge,
             )
+            Text(status.statusMessage, style = MaterialTheme.typography.bodyMedium)
+            rejectionReason?.let {
+                Text("Reason: $it", color = MaterialTheme.colorScheme.error)
+            }
+            status.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (status.isRefreshing) CircularProgressIndicator()
+            if (rejectionReason != null) {
+                TextButton(
+                    onClick = onRetryRequest,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text("Submit a new access request")
+                }
+            }
+            TextButton(
+                onClick = { viewModel.refresh(user) },
+                enabled = !status.isRefreshing,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text("Refresh request status")
+            }
             user.email?.takeIf(String::isNotBlank)?.let { email ->
                 Spacer(Modifier.height(8.dp))
                 Text(email, style = MaterialTheme.typography.bodyMedium)

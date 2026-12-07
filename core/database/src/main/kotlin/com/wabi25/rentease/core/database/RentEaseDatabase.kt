@@ -24,8 +24,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         InvoiceSettingsEntity::class,
         InvoiceSyncCursorEntity::class,
         InvoiceAssetEntity::class,
+        BackendCacheEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class RentEaseDatabase : RoomDatabase() {
@@ -63,7 +64,32 @@ abstract class RentEaseDatabase : RoomDatabase() {
 
     abstract fun invoiceAssetDao(): InvoiceAssetDao
 
+    abstract fun backendCacheDao(): BackendCacheDao
+
     companion object {
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `backend_cache` (
+                        `sequence` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `propertyId` TEXT NOT NULL,
+                        `recordType` TEXT NOT NULL,
+                        `recordId` TEXT NOT NULL,
+                        `payloadJson` TEXT NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_backend_cache_propertyId_recordType_recordId` ON `backend_cache` (`propertyId`, `recordType`, `recordId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_backend_cache_propertyId_recordType_updatedAtEpochMillis` ON `backend_cache` (`propertyId`, `recordType`, `updatedAtEpochMillis`)",
+                )
+            }
+        }
+
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

@@ -78,17 +78,21 @@ class AppsScriptBackendRepository @Inject constructor(
             if (status in 200..299 && responseJson.optBoolean("ok") &&
                 request.endpoint in CONSENT_BOOTSTRAP_ENDPOINTS
             ) {
-                val consent = responseJson.optJSONObject("data")?.optJSONObject("consent")
+                val data = responseJson.optJSONObject("data")
+                val consent = data?.optJSONObject("consent")
                 val version = consent?.optString("version").orEmpty()
                 val acceptedAt = consent?.optString("acceptedAt").orEmpty()
                 if (version.isNotBlank() && acceptedAt.isNotBlank()) {
+                    val accessRequest = request.endpoint == "requestAccess" &&
+                        data?.optString("status") == "Submitted"
                     consentRepository.save(
                         actorId,
                         PrivacyConsent(
                             version = version,
                             acceptedAt = acceptedAt,
-                            accessRequestPending = request.endpoint == "requestAccess" &&
-                                responseJson.optJSONObject("data")?.optString("status") == "Submitted",
+                            accessRequestPending = accessRequest,
+                            accessRequestId = data?.optString("requestId")?.takeIf(String::isNotBlank),
+                            accessRequestPropertyId = request.propertyId.takeIf { accessRequest },
                         ),
                     )
                 }
