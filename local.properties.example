@@ -1,0 +1,4 @@
+# Copy or merge these values into local.properties. Preserve any existing sdk.dir.
+googleWebClientId=YOUR_WEB_OAUTH_CLIENT_ID
+appsScriptApiUrl=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
+privacyNoticeVersion=1

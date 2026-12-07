@@ -1,0 +1,15 @@
+**/.gradle/
+**/build/
+local.properties
+**/.clasp.json
+*.hprof
+**/.idea/
+*.iml
+**/node_modules/
+**/.env*
+*.jks
+*.keystore
+*.log
+**/google-services.json
+**/*credentials*.json
+**/*service-account*.json
