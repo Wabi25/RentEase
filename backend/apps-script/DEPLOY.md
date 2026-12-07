@@ -72,9 +72,14 @@ three properties:
 
 | Name | Value |
 | --- | --- |
-| `REGISTRY_SPREADSHEET_ID` | The ID of the blank `RentEase Registry` spreadsheet created above. |
+| `REGISTRY_SPREADSHEET_ID` | Only the actual spreadsheet ID segment from its URL; do not enter the full URL or this description. |
 | `GOOGLE_OAUTH_CLIENT_ID` | The Google Cloud **Web application OAuth client ID** used by the Android app to request Google ID tokens. This is a public client ID, not its client secret. |
 | `PRIVACY_NOTICE_VERSION` | The current notice version as a string, initially `1`; keep it equal to Android's `privacyNoticeVersion`. |
+
+For example, for
+`https://docs.google.com/spreadsheets/d/1AbC...XyZ/edit`, the property value is
+the text between `/d/` and `/edit` (`1AbC...XyZ`), not the URL. Use the ID from
+the spreadsheet you actually created; the abbreviated value here is illustrative.
 
 Never put an OAuth client secret, service-account key, access token, refresh
 token, or Registry ID in source control. The Web client ID and `/exec` URL are
@@ -88,6 +93,11 @@ and approve the requested Google authorization. The function reads
 `REGISTRY_SPREADSHEET_ID`, creates the three Registry tabs with the expected
 headers, and refuses mismatched existing headers. Confirm the tabs were
 created before deploying.
+
+If `setupRegistry()` reports `Illegal spreadsheet id or key`, check that
+`REGISTRY_SPREADSHEET_ID` contains only the actual ID segment above. Correct
+the Script Property and run `setupRegistry()` again; a new Web App deployment
+is not needed for a Script Property change.
 
 The manifest at `src/appsscript.json` requests these scopes:
 
