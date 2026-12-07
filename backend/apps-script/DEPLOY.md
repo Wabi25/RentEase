@@ -49,32 +49,33 @@ project/source mapping rather than accepting an overwrite blindly.
 ### Option B: paste files in the Apps Script editor
 
 In the editor, enable **Show `appsscript.json` manifest file in editor
-(`Project Settings`)**. Replace the manifest with
-`src/appsscript.json`, then create each `.gs` file with the exact filename and
-paste its matching source, in this order:
+(`Project Settings`)**. Create or replace each project file using the exact
+filename and paste its matching source in this order:
 
-1. `src/Schema.gs`
-2. `src/Registry.gs`
-3. `src/Auth.gs`
-4. `src/Idempotency.gs`
-5. `src/Management.gs`
-6. `src/TenantBilling.gs`
-7. `src/Invoices.gs`
-8. `src/Api.gs`
-
-The manifest is pasted as the `appsscript.json` project file, not as a `.gs`
-file.
+1. `src/appsscript.json` → the Apps Script manifest file `appsscript.json`
+2. `src/Schema.gs` → `Schema.gs`
+3. `src/Registry.gs` → `Registry.gs`
+4. `src/Auth.gs` → `Auth.gs`
+5. `src/Idempotency.gs` → `Idempotency.gs`
+6. `src/Management.gs` → `Management.gs`
+7. `src/TenantBilling.gs` → `TenantBilling.gs`
+8. `src/AccessRequests.gs` → `AccessRequests.gs`
+9. `src/Notifications.gs` → `Notifications.gs`
+10. `src/Invoices.gs` → `Invoices.gs`
+11. `src/Payments.gs` → `Payments.gs`
+12. `src/Api.gs` → `Api.gs`
 
 ## 3. Set Script Properties
 
-In Apps Script, open **Project Settings** → **Script Properties** and set all
-three properties:
+In Apps Script, open **Project Settings** → **Script Properties** and set the
+three required properties. `NOTIFICATION_EMAIL_FALLBACK` is optional:
 
 | Name | Value |
 | --- | --- |
 | `REGISTRY_SPREADSHEET_ID` | Only the actual spreadsheet ID segment from its URL; do not enter the full URL or this description. |
 | `GOOGLE_OAUTH_CLIENT_ID` | The Google Cloud **Web application OAuth client ID** used by the Android app to request Google ID tokens. This is a public client ID, not its client secret. |
 | `PRIVACY_NOTICE_VERSION` | The current notice version as a string, initially `1`; keep it equal to Android's `privacyNoticeVersion`. |
+| `NOTIFICATION_EMAIL_FALLBACK` | Optional. Set to `true` to enable MailApp fallback notifications; leave unset or set to `false` for in-app notifications only. Daily mail quota is checked before each message. |
 
 For example, for
 `https://docs.google.com/spreadsheets/d/1AbC...XyZ/edit`, the property value is
@@ -94,6 +95,10 @@ and approve the requested Google authorization. The function reads
 headers, and refuses mismatched existing headers. Confirm the tabs were
 created before deploying.
 
+Then select `setupBillingMaintenanceTrigger` and choose **Run** once to install
+the daily late-fee assessment trigger. It is idempotent and avoids duplicate
+triggers.
+
 If `setupRegistry()` reports `Illegal spreadsheet id or key`, check that
 `REGISTRY_SPREADSHEET_ID` contains only the actual ID segment above. Correct
 the Script Property and run `setupRegistry()` again; a new Web App deployment
@@ -105,10 +110,16 @@ The manifest at `src/appsscript.json` requests these scopes:
 - `https://www.googleapis.com/auth/drive`
 - `https://www.googleapis.com/auth/script.external_request`
 - `https://www.googleapis.com/auth/script.send_mail`
+- `https://www.googleapis.com/auth/script.scriptapp`
 
-Approve the requested scopes when Google presents the authorization screen.
-Drive access is used for private property folders/assets, external requests
-verify Google ID tokens, and mail access sends invitations.
+`script.scriptapp` is the Stage 5 addition; the other four scopes were already
+required by the earlier backend. After replacing the manifest or source, run
+`setupRegistry()` in the editor and approve the renewed authorization request.
+Also run `setupBillingMaintenanceTrigger()` once if the daily trigger has not
+already been installed. Drive access is used for private property
+folders/assets, external requests verify Google ID tokens, mail access sends
+invitations and optional fallback notifications, and the new script-app scope
+installs the daily maintenance trigger.
 
 ## 5. Deploy the Web App
 
@@ -123,8 +134,11 @@ If the Google Workspace administrator does not permit **Anyone** access, the
 Web App cannot be deployed with the required public endpoint from that account;
 use an account/environment whose policy permits this setting.
 
-For code changes, create a new deployment version or edit the existing
-deployment to point at the new version. The local harness does not deploy or
+After updating the script, re-authorize it as described above, then create a
+**new deployment version**: choose **Deploy** → **Manage deployments**, edit
+the Web App deployment, select **New version**, and deploy. Do not rely on the
+old deployed version. Copy the resulting `/exec` URL into Android's
+`local.properties` as described below. The local harness does not deploy or
 verify a live Apps Script project.
 
 ## 6. Configure the Android app
@@ -170,5 +184,6 @@ tested. Use test users while the consent screen is in testing mode.
 
 Do not manually share the Registry spreadsheet, a property spreadsheet, or a
 property Drive folder with the signed-in test user. Android accesses them only
-through the Apps Script API. Tenant proof upload and payment endpoints are not
-implemented in this stage.
+through the Apps Script API. Tenant access requests remain pending until an
+owner/admin approves them; proof uploads and payment review require the
+deployed Stage 5 code and a test property with an approved tenant.
