@@ -1,0 +1,13 @@
+{
+  "registryId": "dev-registry",
+  "propertyId": "dev-property-001",
+  "spreadsheetId": "dev-property-sheet",
+  "driveFolderId": "dev-property-drive",
+  "ownerEmail": "owner@example.test",
+  "members": [
+    { "id": "member-owner", "email": "owner@example.test", "displayName": "Dev Owner", "role": "owner" },
+    { "id": "member-admin", "email": "admin@example.test", "displayName": "Dev Admin", "role": "admin" },
+    { "id": "member-viewer", "email": "viewer@example.test", "displayName": "Dev Viewer", "role": "viewer" },
+    { "id": "member-tenant", "email": "tenant@example.test", "displayName": "Dev Tenant", "role": "tenant" }
+  ]
+}
