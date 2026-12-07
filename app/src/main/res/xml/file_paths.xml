@@ -2,4 +2,7 @@
     <cache-path
         name="invoice_pdfs"
         path="invoice-pdfs/" />
+    <cache-path
+        name="payment_receipts"
+        path="payment-receipts/" />
 </paths>

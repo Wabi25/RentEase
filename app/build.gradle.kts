@@ -86,6 +86,7 @@ dependencies {
     implementation(project(":feature:tenant"))
     implementation(project(":feature:billing"))
     implementation(project(":feature:invoices"))
+    implementation(project(":feature:payments"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

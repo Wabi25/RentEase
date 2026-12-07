@@ -24,10 +24,13 @@ import com.wabi25.rentease.feature.invoices.InvoicesRoute
 import com.wabi25.rentease.feature.property.PropertyRoute
 import com.wabi25.rentease.feature.property.PropertyAccessRoute
 import com.wabi25.rentease.feature.tenant.TenantRoute
+import com.wabi25.rentease.feature.tenant.TenantPortalRoute
+import com.wabi25.rentease.feature.payments.PaymentsRoute
 
 private const val AUTH_ROUTE = "auth"
 private const val CONSENT_ROUTE = "privacy-consent"
 private const val TENANT_ACCESS_PENDING_ROUTE = "tenant-access-pending"
+private const val TENANT_PORTAL_ROUTE = "tenant-portal/{userId}/{propertyId}"
 private const val PROPERTY_ROUTE = "properties/{userId}"
 private const val PROPERTY_ACCESS_ROUTE = "property-access/{userId}/{propertyId}"
 private const val TENANT_ROUTE = "tenants/{userId}/{propertyId}"
@@ -50,7 +53,11 @@ fun RentEaseApp() {
             is AppAuthenticationState.SignedIn -> {
                 val route = if (state.requiresConsent) {
                     CONSENT_ROUTE
+                } else if (state.tenantAccessGranted && !state.tenantPropertyId.isNullOrBlank()) {
+                    "tenant-portal/${state.user.id}/${state.tenantPropertyId}"
                 } else if (state.tenantAccessPending) {
+                    TENANT_ACCESS_PENDING_ROUTE
+                } else if (state.accessRequestRejectionReason != null) {
                     TENANT_ACCESS_PENDING_ROUTE
                 } else {
                     "properties/${state.user.id}"
@@ -93,9 +100,28 @@ fun RentEaseApp() {
                     if (signedInState != null) {
                         TenantAccessPendingRoute(
                             user = signedInState.user,
+                            rejectionReason = signedInState.accessRequestRejectionReason,
+                            onRetryRequest = {
+                                navController.navigate(CONSENT_ROUTE) {
+                                    launchSingleTop = true
+                                }
+                            },
                             onSignOut = viewModel::signOut,
                         )
                     }
+                }
+                composable(
+                    route = TENANT_PORTAL_ROUTE,
+                    arguments = listOf(
+                        navArgument("userId") { type = NavType.StringType },
+                        navArgument("propertyId") { type = NavType.StringType },
+                    ),
+                ) { entry ->
+                    TenantPortalRoute(
+                        userId = requireNotNull(entry.arguments?.getString("userId")),
+                        propertyId = requireNotNull(entry.arguments?.getString("propertyId")),
+                        onSignOut = viewModel::signOut,
+                    )
                 }
                 composable(
                     route = PROPERTY_ROUTE,
@@ -109,6 +135,9 @@ fun RentEaseApp() {
                         },
                         onManageAccess = { propertyId ->
                             navController.navigate("property-access/$userId/$propertyId")
+                        },
+                        onReviewPayments = { propertyId ->
+                            navController.navigate("payments/$userId/$propertyId")
                         },
                     )
                 }
@@ -164,6 +193,15 @@ fun RentEaseApp() {
                     ),
                 ) {
                     InvoicesRoute(onBack = { navController.popBackStack() })
+                }
+                composable(
+                    route = "payments/{userId}/{propertyId}",
+                    arguments = listOf(
+                        navArgument("userId") { type = NavType.StringType },
+                        navArgument("propertyId") { type = NavType.StringType },
+                    ),
+                ) {
+                    PaymentsRoute(onBack = { navController.popBackStack() })
                 }
             }
         }

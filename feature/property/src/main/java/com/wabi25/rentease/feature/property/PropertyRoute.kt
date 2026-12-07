@@ -48,6 +48,7 @@ fun PropertyRoute(
     onSignOut: () -> Unit,
     onManageTenants: (String) -> Unit = {},
     onManageAccess: (String) -> Unit = {},
+    onReviewPayments: (String) -> Unit = {},
     viewModel: PropertyViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -69,6 +70,7 @@ fun PropertyRoute(
             onOpenUnits = viewModel::openUnits,
             onManageTenants = onManageTenants,
             onManageAccess = onManageAccess,
+            onReviewPayments = onReviewPayments,
             onNewUnit = viewModel::openNewUnit,
             onEditUnit = viewModel::openEditUnit,
             onUnitNameChange = viewModel::updateUnitName,
@@ -96,6 +98,7 @@ fun PropertyScreen(
     onOpenUnits: () -> Unit,
     onManageTenants: (String) -> Unit = {},
     onManageAccess: (String) -> Unit = {},
+    onReviewPayments: (String) -> Unit = {},
     onNewUnit: () -> Unit,
     onEditUnit: (RentalUnit) -> Unit,
     onUnitNameChange: (String) -> Unit,
@@ -166,6 +169,7 @@ fun PropertyScreen(
                         onOpenUnits = onOpenUnits,
                         onManageTenants = onManageTenants,
                         onManageAccess = onManageAccess,
+                        onReviewPayments = onReviewPayments,
                     )
                     PropertyPage.PROPERTY_FORM -> state.propertyDraft?.let { draft ->
                         PropertyForm(
@@ -239,6 +243,7 @@ private fun PropertyOverview(
     onOpenUnits: () -> Unit,
     onManageTenants: (String) -> Unit,
     onManageAccess: (String) -> Unit,
+    onReviewPayments: (String) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -317,6 +322,12 @@ private fun PropertyOverview(
                         .heightIn(min = 48.dp),
                 ) {
                     Text("Members & invitations")
+                }
+                OutlinedButton(
+                    onClick = { onReviewPayments(property.id) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text("Review payment proofs")
                 }
                 if (state.canManageSelectedProperty) {
                     OutlinedButton(

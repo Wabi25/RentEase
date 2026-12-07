@@ -33,6 +33,8 @@ import com.wabi25.rentease.core.database.InvoiceEntity
 import com.wabi25.rentease.core.database.InvoiceLineEntity
 import com.wabi25.rentease.core.database.InvoiceSettingsEntity
 import com.wabi25.rentease.core.database.InvoiceSyncCursorEntity
+import com.wabi25.rentease.core.database.BackendCacheDao
+import com.wabi25.rentease.core.database.BackendCacheEntity
 import com.wabi25.rentease.core.database.SyncOutboxDao
 import com.wabi25.rentease.core.database.SyncOutboxEntity
 import com.wabi25.rentease.core.domain.backend.BackendRepository
@@ -62,6 +64,7 @@ class PropertySyncWorker @AssistedInject constructor(
     private val chargeEntryDao: ChargeEntryDao,
     private val chargeTenantAllocationDao: ChargeTenantAllocationDao,
     private val outboxDao: SyncOutboxDao,
+    private val backendCacheDao: BackendCacheDao,
     private val backendRepository: BackendRepository,
     private val idTokenProvider: GoogleIdTokenProvider,
 ) : CoroutineWorker(appContext, workerParameters) {
@@ -184,6 +187,7 @@ class PropertySyncWorker @AssistedInject constructor(
             remoteProperties.forEach { property ->
                 syncTenantBillingSnapshot(userId, idToken, property.entity.id)
                 syncInvoiceRecords(userId, idToken, property.entity.id)
+                syncAccessPaymentNotifications(userId, idToken, property.entity.id)
             }
             if (outboxDao.getPendingProperties(userId, 1).isEmpty() &&
                 outboxDao.getPendingTenantBilling(userId, 1).isEmpty() &&
@@ -481,6 +485,7 @@ class PropertySyncWorker @AssistedInject constructor(
             if (response.errorCode in RETRYABLE_CODES || response.httpStatus >= 500) {
                 throw RetryableBackendException("Invoice snapshot was temporarily rejected.")
             }
+
             throw IllegalStateException("Apps Script could not load invoice records.")
         }
 
@@ -544,6 +549,39 @@ class PropertySyncWorker @AssistedInject constructor(
             }
             cursorDao.upsert(InvoiceSyncCursorEntity(propertyId, nextCursor))
         }
+    }
+
+    private suspend fun syncAccessPaymentNotifications(userId: String, idToken: String, propertyId: String) {
+        val snapshots = listOf(
+            "listAccessRequests" to "access-requests",
+            "listPaymentRecords" to "payment-records",
+            "listNotifications" to "notifications",
+        ).map { (endpoint, type) ->
+            val response = backendRepository.execute(
+                BackendRequest(
+                    endpoint = endpoint,
+                    idToken = idToken,
+                    actorId = userId,
+                    propertyId = propertyId,
+                ),
+            )
+            if (!response.ok) {
+                Log.w(TAG, "Apps Script $endpoint was rejected (${response.errorCode ?: response.httpStatus}).")
+                if (response.errorCode in RETRYABLE_CODES || response.httpStatus >= 500) {
+                    throw RetryableBackendException("$endpoint snapshot was temporarily rejected.")
+                }
+                throw IllegalStateException("Apps Script could not load $endpoint.")
+            }
+            val data = JSONObject(response.responseJson).getJSONObject("data")
+            BackendCacheEntity(
+                propertyId = propertyId,
+                recordType = type,
+                recordId = "snapshot",
+                payloadJson = data.toString(),
+                updatedAtEpochMillis = System.currentTimeMillis(),
+            )
+        }
+        backendCacheDao.upsertAll(snapshots)
     }
 
     private suspend fun removeProvisionedOwnerOutbox(
