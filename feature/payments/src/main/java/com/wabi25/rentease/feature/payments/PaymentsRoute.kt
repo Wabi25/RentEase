@@ -127,10 +127,33 @@ fun PaymentsRoute(
                 }
 
                 Text(
-                    "Payment proof reviews (${state.proofs.count { it.status == "SUBMITTED" }} pending)",
+                    "Payment proof reviews (${
+                        filterProofQueue(state.proofs, ProofQueueStatusFilter.PENDING, "", "").size
+                    } pending)",
                     style = MaterialTheme.typography.titleLarge,
                 )
-                state.proofs.forEach { proof ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ProofQueueStatusFilter.entries.forEach { filter ->
+                        TextButton(onClick = { viewModel.setProofStatusFilter(filter) }) {
+                            Text(if (state.proofQueueStatusFilter == filter) "• ${filter.label}" else filter.label)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = state.proofTenantFilter,
+                    onValueChange = viewModel::setProofTenantFilter,
+                    label = { Text("Filter by tenant ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.proofMonthFilter,
+                    onValueChange = viewModel::setProofMonthFilter,
+                    label = { Text("Filter by month (YYYY-MM)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                state.visibleProofs.forEach { proof ->
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${proof.status} · ${proof.paidAt}", style = MaterialTheme.typography.titleMedium)
                         Text("Tenant ${proof.tenantId} · ${proof.amountMinor} minor units")
@@ -191,10 +214,11 @@ fun PaymentsRoute(
                     ) { Text("Record cash") }
                 }
 
-                Text("Posted payments (${state.payments.size})", style = MaterialTheme.typography.titleLarge)
+                Text("Payments (${state.payments.size})", style = MaterialTheme.typography.titleLarge)
                 state.payments.forEach { payment ->
                     Column {
-                        Text("${payment.paidAt} · ${payment.method} · ${payment.amountMinor} minor units · ${payment.source}")
+                        Text("${payment.status} · ${payment.paidAt} · ${payment.method} · ${payment.amountMinor} minor units · ${payment.source}")
+                        payment.voidReason?.let { Text("Void reason: $it") }
                         TextButton(onClick = {
                             try {
                                 val file = createPaymentReceiptPdf(context, payment)
@@ -214,6 +238,13 @@ fun PaymentsRoute(
                                 viewModel.showError(exception.message ?: "The payment receipt could not be shared.")
                             }
                         }) { Text("Create and share PDF receipt") }
+                        if (state.canWrite && payment.status == "POSTED") {
+                            ManagerField("Void reason (required)", "paymentVoidReason:${payment.id}", state, viewModel)
+                            TextButton(
+                                onClick = { viewModel.voidPayment(payment) },
+                                enabled = !state.isSaving,
+                            ) { Text("Void payment") }
+                        }
                     }
                 }
 

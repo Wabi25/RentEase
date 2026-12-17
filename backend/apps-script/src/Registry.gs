@@ -408,6 +408,8 @@ RentEase.Registry = (function () {
         migratePropertySchemaV3ToV4(spreadsheet);
       } else if (version === 4) {
         migratePropertySchemaV4ToV5(spreadsheet);
+      } else if (version === 5) {
+        migratePropertySchemaV5ToV6(spreadsheet);
       } else {
         throw new Error("Property spreadsheet schema version is not supported.");
       }
@@ -459,13 +461,21 @@ RentEase.Registry = (function () {
       "Invites",
       "AccessRequests",
       "RentScheduleVersions",
-      "Payments",
       "PaymentProofs",
       "Notifications"
     ].forEach(function (name) {
       appendSchemaColumnsIfPresent(spreadsheet, name, RentEase.Schema.headersFor(name));
     });
+    appendSchemaColumnsIfPresent(
+      spreadsheet,
+      "Payments",
+      RentEase.Schema.headersFor("Payments").filter(function (header) { return header !== "voidReason"; })
+    );
     normalizeLegacyAccessRequests(spreadsheet);
+  }
+
+  function migratePropertySchemaV5ToV6(spreadsheet) {
+    appendSchemaColumnsIfPresent(spreadsheet, "Payments", RentEase.Schema.headersFor("Payments"));
   }
 
   function normalizeLegacyAccessRequests(spreadsheet) {

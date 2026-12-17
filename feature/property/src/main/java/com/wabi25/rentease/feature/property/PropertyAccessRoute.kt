@@ -27,10 +27,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wabi25.rentease.core.designsystem.theme.RentEaseTheme
+import com.wabi25.rentease.core.domain.backend.BackendProvider
 import com.wabi25.rentease.core.domain.property.PropertyAccessMember
 import com.wabi25.rentease.core.domain.property.PropertyInvitation
 import com.wabi25.rentease.core.model.PropertyRole
@@ -41,6 +44,7 @@ fun PropertyAccessRoute(
     viewModel: PropertyAccessViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val clipboard = LocalClipboardManager.current
     RentEaseTheme {
         PropertyAccessScreen(
             state = state,
@@ -53,6 +57,8 @@ fun PropertyAccessRoute(
             onSetMemberRole = viewModel::setMemberRole,
             onRemoveMember = viewModel::removeMember,
             onRevokeInvite = viewModel::revokeInvite,
+            onCreateTenantAccessCode = viewModel::createTenantAccessCode,
+            onCopyTenantAccessCode = { code -> clipboard.setText(AnnotatedString(code)) },
         )
     }
 }
@@ -70,6 +76,8 @@ fun PropertyAccessScreen(
     onRemoveMember: (PropertyAccessMember) -> Unit,
     onRevokeInvite: (PropertyInvitation) -> Unit,
     modifier: Modifier = Modifier,
+    onCreateTenantAccessCode: () -> Unit = {},
+    onCopyTenantAccessCode: (String) -> Unit = {},
 ) {
     val grantRoles = when (state.currentRole) {
         PropertyRole.OWNER -> listOf("admin", "viewer", "tenant")
@@ -126,6 +134,25 @@ fun PropertyAccessScreen(
 
             if (state.canManageAccess) {
                 Spacer(Modifier.height(8.dp))
+                if (state.backendProvider == BackendProvider.SUPABASE) {
+                    Text("Tenant property access code", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Share this code and the property ID with a tenant. The code grants no access " +
+                            "until a manager approves the tenant request.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Button(
+                        onClick = onCreateTenantAccessCode,
+                        enabled = !state.isSaving,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text(if (state.isSaving) "Creating…" else "Create tenant access code")
+                    }
+                    state.tenantAccessCode?.let { code ->
+                        Text("Access code: $code", style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = { onCopyTenantAccessCode(code) }) { Text("Copy code") }
+                    }
+                }
                 Text("Invite by email", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(
                     value = state.inviteEmail,

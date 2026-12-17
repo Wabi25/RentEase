@@ -7,6 +7,11 @@ import com.wabi25.rentease.core.domain.backend.BackendRepository
 import com.wabi25.rentease.core.domain.backend.BackendRequest
 import com.wabi25.rentease.core.domain.backend.BackendRequestException
 import com.wabi25.rentease.core.domain.backend.BackendResponse
+import com.wabi25.rentease.core.domain.consent.PrivacyConsent
+import com.wabi25.rentease.core.domain.consent.PrivacyConsentRepository
+import com.wabi25.rentease.core.domain.consent.PrivacyNoticeVersion
+import com.wabi25.rentease.core.sync.consent.prepareTenantAccessPayload
+import com.wabi25.rentease.core.sync.consent.shouldPersistConsentBootstrap
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -20,6 +25,7 @@ import org.json.JSONObject
 @Singleton
 class SupabaseBackendRepository @Inject constructor(
     @param:ApplicationContext private val context: Context,
+    private val consentRepository: PrivacyConsentRepository,
 ) : BackendRepository {
     override suspend fun execute(request: BackendRequest): BackendResponse = withContext(Dispatchers.IO) {
         require(request.endpoint.isNotBlank()) { "Backend endpoint is required." }
@@ -34,16 +40,16 @@ class SupabaseBackendRepository @Inject constructor(
         if (request.endpoint == "getProofAsset") {
             return@withContext getProofAsset(config, accessToken, request)
         }
-        val originalPayload = JSONObject(request.payloadJson)
+        val requestPayload = prepareTenantAccessPayload(request.endpoint, request.payloadJson)
         val uploadFiles = if (request.endpoint == "uploadProof") {
-            prepareUploadMetadata(originalPayload)
+            prepareUploadMetadata(requestPayload)
         } else {
             null
         }
         val payload = JSONObject()
             .put("p_endpoint", request.endpoint)
             .put("p_property_id", request.propertyId)
-            .put("p_payload", uploadFiles?.metadata ?: originalPayload)
+            .put("p_payload", uploadFiles?.metadata ?: requestPayload)
             .put("p_client_request_id", request.clientRequestId)
         val response = post(
             URL("${config.url}/rest/v1/rpc/rentease_api"),
@@ -51,7 +57,10 @@ class SupabaseBackendRepository @Inject constructor(
             accessToken,
             payload,
         )
-        if (!response.ok || uploadFiles == null) return@withContext response
+        if (!response.ok || uploadFiles == null) {
+            if (response.ok) persistConsentBootstrap(request, response)
+            return@withContext response
+        }
         try {
             uploadFiles.files.forEachIndexed { index, file ->
                 val path = JSONObject(response.responseJson)
@@ -61,7 +70,7 @@ class SupabaseBackendRepository @Inject constructor(
                     .getString("path")
                 uploadProofFile(config, accessToken, path, file)
             }
-            response
+            response.also { persistConsentBootstrap(request, it) }
         } catch (exception: Exception) {
             throw BackendRequestException(
                 "SUPABASE_PROOF_UPLOAD_FAILED",
@@ -69,6 +78,41 @@ class SupabaseBackendRepository @Inject constructor(
                 exception.message ?: "A proof file could not be uploaded.",
             )
         }
+    }
+
+    private suspend fun persistConsentBootstrap(
+        request: BackendRequest,
+        response: BackendResponse,
+    ) {
+        if (!shouldPersistConsentBootstrap(request.endpoint, request.payloadJson, response.ok)) return
+        val actorId = request.actorId?.takeIf(String::isNotBlank)
+            ?: throw IllegalArgumentException("Google account ID is required for consent.")
+        val data = JSONObject(response.responseJson).optJSONObject("data")
+            ?: throw IllegalStateException("Supabase response is missing consent data.")
+        val accessRequest = request.endpoint == "requestAccess" &&
+            data.optString("status").equals("Submitted", ignoreCase = true)
+        val requestId = data.optString("requestId").takeIf(String::isNotBlank)
+        val propertyId = data.optString("propertyId").takeIf(String::isNotBlank)
+            ?: request.propertyId?.takeIf(String::isNotBlank)
+        if (accessRequest) {
+            requireNotNull(requestId) { "Supabase response is missing the access request ID." }
+            requireNotNull(propertyId) { "Supabase response is missing the access request property." }
+        }
+        val consent = data.optJSONObject("consent")
+        val version = consent?.optString("version")?.takeIf(String::isNotBlank)
+            ?: PrivacyNoticeVersion.CURRENT
+        val acceptedAt = consent?.optString("acceptedAt")?.takeIf(String::isNotBlank)
+            ?: java.time.Instant.now().toString()
+        consentRepository.save(
+            actorId,
+            PrivacyConsent(
+                version = version,
+                acceptedAt = acceptedAt,
+                accessRequestPending = accessRequest,
+                accessRequestId = requestId.takeIf { accessRequest },
+                accessRequestPropertyId = propertyId.takeIf { accessRequest },
+            ),
+        )
     }
 
     private fun exchangeGoogleToken(config: SupabaseConfig, idToken: String): String {

@@ -21,10 +21,10 @@ Alternatively, transfer the APK to the phone and open it to install. Android may
 ## DEMO walkthrough (offline; do this first)
 
 1. Launch RentEase. The debug provider badge should say `DEMO`.
-2. Tap **Continue as demo owner**. Use the seeded property, unit, tenant, rent, charge, and payment screens. Open **Access & payments** to review the seeded tenant request and payment proof. Approve or decline items and inspect the posted payment and locally generated receipt PDF.
+2. Tap **Continue as demo owner**. Use the seeded property, unit, tenant, rent, charge, and payment screens. Open **Access & payments** to review the seeded tenant request and payment proof. Use the status, tenant-ID, and month filters; approve or decline items and inspect the payment and locally generated receipt PDF.
 3. Sign out and choose **Continue as demo tenant**. Use the bottom navigation: **Home**, **Dues**, **Pay**, **History**, and **Account**. Select a due, enter amount/date/method/reference/note, attach JPEG/PNG/PDF proof, then submit. The outbox queues the request for retry; DEMO processes it locally.
-4. Sign out and return as the demo owner to review the new proof. Try approve and decline paths, notifications, and the tenant's rejected-proof resubmission path.
-5. To switch providers, tap the app version seven times to open Developer settings. Selecting another backend signs the current account out. Switching does not clear or copy other backend data.
+4. Sign out and return as the demo owner to review the new proof. Try approve and decline paths, review notifications, void a posted payment with a required reason, and try the tenant's rejected-proof resubmission path.
+5. To switch providers, tap the app version seven times to open Developer settings. Selecting another backend signs the current account out. Switching does not clear or copy other backend data. No late fee is assessed automatically.
 
 DEMO is a usability walkthrough, not evidence that cloud authorization, Google sign-in, or storage access works.
 
@@ -36,14 +36,14 @@ Configure a backend using `docs/LIVE_BACKEND_SETUP.md`, then select it from Deve
 2. As tenant, sign in, submit the access request, and verify that it remains pending.
 3. As owner/manager, open **Access & payments**, inspect the request, assign a unit and lease/rent dates/amount, billing day, and deposit, then approve. Repeat with a separate request and decline with a reason.
 4. As tenant, verify the pending/approved/declined state. After approval, open **Dues** and **Pay**, choose one or more charges, submit a partial or full proof, and verify the confirmation message says approval is required.
-5. As owner/manager, inspect the proof, check the amount-mismatch and duplicate indicators, open the attachment, then approve or decline with a reason. Verify approval creates one payment and a receipt; verify decline lets the tenant submit a replacement proof.
-6. Record a manual cash payment, inspect its allocations/receipt, and test void/audit behavior where the UI exposes it. Check the in-app notification list and local approve/decline notifications.
+5. As owner/manager, filter the review queue by status, tenant ID, and month. Inspect the proof, check the amount-mismatch and duplicate indicators, open the attachment, then approve or decline with a reason. Verify approval creates one payment; verify decline lets the tenant submit a replacement proof.
+6. Record a manual cash payment and inspect its receipt. Void it with a reason and confirm the audit entry is recorded and outstanding dues reopen. Check the in-app notification list; on Android 13+, grant notification permission from **Account** to receive local approve/decline alerts.
 7. As owner/manager, open **Tenant payment details**, set a static QR payload and instructions, and save. As tenant, open **Pay**, confirm the QR/instructions and copyable amount/reference text, then verify the app still says the landlord must approve proof before payment is confirmed.
-8. As tenant, open **History**, inspect an issued invoice and use **View / share invoice PDF**. Verify the PDF content and share target on-device. On Supabase, invoice list fields currently use a reduced schema and do not yet include invoice line details.
+8. As tenant, open **History**, inspect an issued invoice and use **View / share invoice PDF**. Verify the PDF content and share target on-device. Supabase invoice list fields currently use a reduced schema and do not yet include invoice line details.
 
 Do not treat a proof reference or uploaded file as a confirmed payment. Manual payment voiding, complete pending/approved/declined filters, and Android local-notification delivery remain unverified/incomplete.
 
-Cloud and device checks above are manual. Do not use real financial or tenant information. Never enable billing or add a payment method for testing.
+Cloud and device checks above are manual. The connected Android test needs an emulator/device and the Supabase script needs Docker Desktop. Do not use real financial or tenant information. Never enable billing or add a payment method for testing.
 
 ## Automated checks
 
@@ -53,7 +53,8 @@ From the repository root:
 Push-Location backend\apps-script
 npm test
 Pop-Location
-.\gradlew.bat testDebugUnitTest :core:database:connectedDebugAndroidTest
+.\gradlew.bat lint testDebugUnitTest assembleDebug
+.\gradlew.bat connectedDebugAndroidTest
 .\scripts\test-local-supabase.ps1
 .\scripts\secret_scan.ps1
 ```

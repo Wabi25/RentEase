@@ -109,6 +109,60 @@ class BackendRepositoryContractTest {
     }
 
     @Test
+    fun manualPaymentCanBeVoidedWithReasonAndSingleAuditRecord() = runBlocking {
+        val backend = repository()
+        val paymentRequestId = "cash-payment-to-void"
+        val recorded = backend.execute(
+            BackendRequest(
+                endpoint = "recordCashPayment",
+                idToken = "demo-token",
+                actorId = "owner",
+                propertyId = "demo-property-1",
+                payloadJson = JSONObject()
+                    .put("tenantId", "demo-tenant-1")
+                    .put("tenancyId", "demo-lease-1")
+                    .put("amountMinor", 500)
+                    .put("paidAt", "2026-12-01")
+                    .toString(),
+                clientRequestId = paymentRequestId,
+                mutating = true,
+            ),
+        )
+        assertTrue(recorded.ok)
+
+        val voidRequest = BackendRequest(
+            endpoint = "voidPayment",
+            idToken = "demo-token",
+            actorId = "owner",
+            propertyId = "demo-property-1",
+            payloadJson = JSONObject()
+                .put("paymentId", paymentRequestId)
+                .put("reason", "Duplicate entry")
+                .toString(),
+            clientRequestId = "void-cash-payment",
+            mutating = true,
+        )
+        val voided = backend.execute(voidRequest)
+        assertTrue(voided.ok)
+        assertEquals(voided.responseJson, backend.execute(voidRequest).responseJson)
+
+        val data = JSONObject(
+            backend.execute(
+                BackendRequest(
+                    endpoint = "listPaymentRecords",
+                    idToken = "demo-token",
+                    actorId = "owner",
+                    propertyId = "demo-property-1",
+                ),
+            ).responseJson,
+        ).getJSONObject("data")
+        val payment = data.getJSONArray("payments").getJSONObject(0)
+        assertEquals("VOID", payment.getString("status"))
+        assertEquals("Duplicate entry", payment.getString("voidReason"))
+        assertEquals(1, data.getJSONArray("auditLogs").length())
+    }
+
+    @Test
     fun mutatingRequestsRequireAnIdempotencyKey() {
         val failure = assertThrows(IllegalArgumentException::class.java) {
             runBlocking {

@@ -122,7 +122,15 @@ fun PrivacyConsentScreen(
             OutlinedTextField(
                 value = state.inviteCode,
                 onValueChange = onInviteCodeChange,
-                label = { Text("Invitation code") },
+                label = {
+                    Text(
+                        if (state.accountType == ConsentAccountType.TENANT) {
+                            "Property access code"
+                        } else {
+                            "Invitation code"
+                        },
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

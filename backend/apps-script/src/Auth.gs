@@ -33,6 +33,7 @@ RentEase.Auth = (function () {
     rejectProof: ["owner", "admin"],
     requestProofResubmission: ["owner", "admin"],
     recordCashPayment: ["owner", "admin"],
+    voidPayment: ["owner", "admin"],
     setMemberRole: ["owner", "admin"],
     removeMember: ["owner", "admin"],
     listInvites: ["owner", "admin"],

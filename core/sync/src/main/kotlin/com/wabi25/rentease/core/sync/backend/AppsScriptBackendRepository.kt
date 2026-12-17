@@ -11,6 +11,7 @@ import com.wabi25.rentease.core.domain.consent.ConsentRequiredException
 import com.wabi25.rentease.core.domain.consent.PrivacyConsent
 import com.wabi25.rentease.core.domain.consent.PrivacyConsentRepository
 import com.wabi25.rentease.core.domain.consent.PrivacyNoticeVersion
+import com.wabi25.rentease.core.sync.consent.shouldPersistConsentBootstrap
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -78,7 +79,7 @@ class AppsScriptBackendRepository @Inject constructor(
                 ?.takeIf(String::isNotBlank)
             if (errorCode == CONSENT_REQUIRED_ERROR) consentRepository.clear(actorId)
             if (status in 200..299 && responseJson.optBoolean("ok") &&
-                request.endpoint in CONSENT_BOOTSTRAP_ENDPOINTS
+                shouldPersistConsentBootstrap(request.endpoint, request.payloadJson, responseOk = true)
             ) {
                 val data = responseJson.optJSONObject("data")
                 val consent = data?.optJSONObject("consent")

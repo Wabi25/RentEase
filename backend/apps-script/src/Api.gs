@@ -137,6 +137,7 @@ RentEase.Api = (function () {
         "rejectProof",
         "requestProofResubmission",
         "recordCashPayment",
+        "voidPayment",
         "deleteProofFiles"
       ].indexOf(endpoint) >= 0) {
         return mutatePayment(request, payload, actor, mapping, endpoint);
@@ -340,6 +341,9 @@ RentEase.Api = (function () {
         }
         if (endpoint === "recordCashPayment") {
           return RentEase.Payments.recordCashPayment(mapping, actor, payload, request.clientRequestId);
+        }
+        if (endpoint === "voidPayment") {
+          return RentEase.Payments.voidPayment(mapping, actor, payload);
         }
         if (endpoint === "deleteProofFiles") {
           return RentEase.Payments.deleteProofFiles(mapping, actor, payload);

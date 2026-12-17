@@ -1,7 +1,7 @@
 var RentEase = RentEase || {};
 
 RentEase.Schema = {
-  VERSION: 5,
+  VERSION: 6,
   REGISTRY_PROPERTIES: "Properties",
   REGISTRY_USERS: "Users",
   REGISTRY_REQUESTS: "ClientRequests",
@@ -159,7 +159,8 @@ RentEase.Schema = {
       "source",
       "sourceProofId",
       "createdAtEpochMillis",
-      "updatedAtEpochMillis"
+      "updatedAtEpochMillis",
+      "voidReason"
     ],
     PaymentProofs: [
       "tenantId",

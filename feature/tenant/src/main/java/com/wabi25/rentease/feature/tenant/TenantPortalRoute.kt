@@ -1,5 +1,6 @@
 package com.wabi25.rentease.feature.tenant
 
+import android.Manifest
 import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -10,6 +11,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wabi25.rentease.core.designsystem.theme.RentEaseTheme
@@ -78,6 +81,16 @@ fun TenantPortalRoute(
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var notificationsGranted by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> notificationsGranted = granted }
     var fileUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var selectedTab by remember { mutableStateOf(TenantPortalTab.HOME) }
     var preparationError by remember { mutableStateOf<String?>(null) }
@@ -95,7 +108,7 @@ fun TenantPortalRoute(
     }
 
     LaunchedEffect(userId, propertyId) {
-        viewModel.observeCache(propertyId)
+        viewModel.observeCache(userId, propertyId)
         viewModel.refresh(userId, propertyId)
         while (true) {
             kotlinx.coroutines.delay(60_000)
@@ -331,6 +344,14 @@ fun TenantPortalRoute(
                     TenantPortalTab.ACCOUNT -> {
                         Text("Account", style = MaterialTheme.typography.titleLarge)
                         Text(userId)
+                        if (Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
+                            Text("Allow notifications to receive payment approval and decline alerts.")
+                            TextButton(
+                                onClick = {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                },
+                            ) { Text("Enable payment alerts") }
+                        }
                         TextButton(onClick = onSignOut) { Text("Sign out") }
                         if (state.notifications.isNotEmpty()) {
                             Text("Inbox", style = MaterialTheme.typography.titleMedium)
@@ -460,7 +481,7 @@ private suspend fun prepareProofFiles(context: Context, uris: List<Uri>): List<P
                 output.toByteArray()
             } ?: error("The selected file could not be read.")
             val isImage = mimeType == "image/jpeg" || mimeType == "image/png"
-            val normalized = if (isImage) compressImage(bytes) else bytes
+            val normalized = if (isImage) compressProofImage(bytes) else bytes
             val normalizedMimeType = if (isImage) "image/jpeg" else mimeType
             require(normalized.size < MAX_FILE_BYTES) { "Each proof file must be smaller than 2 MB." }
             val name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank) ?: "proof"
@@ -473,12 +494,19 @@ private suspend fun prepareProofFiles(context: Context, uris: List<Uri>): List<P
         }
     }
 
-private fun compressImage(source: ByteArray): ByteArray {
+internal fun compressProofImage(source: ByteArray): ByteArray {
+    val isJpeg = source.size >= 2 && source[0] == 0xFF.toByte() && source[1] == 0xD8.toByte()
+    val isPng = source.size >= 8 && source.copyOfRange(0, 8).contentEquals(
+        byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A),
+    )
+    require(isJpeg || isPng) { "The selected image is invalid." }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(source, 0, source.size, bounds)
     require(bounds.outWidth > 0 && bounds.outHeight > 0) { "The selected image is invalid." }
     var sampleSize = 1
-    while (bounds.outWidth / sampleSize > 1600 || bounds.outHeight / sampleSize > 1600) {
+    while (
+        maxOf(bounds.outWidth / (sampleSize * 2), bounds.outHeight / (sampleSize * 2)) >= 1600
+    ) {
         sampleSize *= 2
     }
     var bitmap = BitmapFactory.decodeByteArray(

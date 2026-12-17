@@ -63,12 +63,24 @@ data class PaymentRecord(
     val method: String,
     val source: String,
     val allocations: List<Pair<String, Long>>,
+    val status: String = "POSTED",
+    val voidReason: String? = null,
 )
+
+enum class ProofQueueStatusFilter(val label: String) {
+    ALL("All"),
+    PENDING("Pending"),
+    APPROVED("Approved"),
+    DECLINED("Declined"),
+}
 
 data class PaymentsUiState(
     val accessRequests: List<AccessReviewItem> = emptyList(),
     val proofs: List<ProofReviewItem> = emptyList(),
     val payments: List<PaymentRecord> = emptyList(),
+    val proofQueueStatusFilter: ProofQueueStatusFilter = ProofQueueStatusFilter.ALL,
+    val proofTenantFilter: String = "",
+    val proofMonthFilter: String = "",
     val notifications: List<JSONObject> = emptyList(),
     val paymentInfo: PropertyPaymentInfo = PropertyPaymentInfo(),
     val canWrite: Boolean = false,
@@ -79,7 +91,31 @@ data class PaymentsUiState(
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     val message: String? = null,
-)
+) {
+    val visibleProofs: List<ProofReviewItem>
+        get() = filterProofQueue(proofs, proofQueueStatusFilter, proofTenantFilter, proofMonthFilter)
+}
+
+internal fun filterProofQueue(
+    proofs: List<ProofReviewItem>,
+    statusFilter: ProofQueueStatusFilter,
+    tenantFilter: String,
+    monthFilter: String,
+): List<ProofReviewItem> {
+    val tenant = tenantFilter.trim()
+    val month = monthFilter.trim()
+    return proofs.filter { proof ->
+        val statusMatches = when (statusFilter) {
+            ProofQueueStatusFilter.ALL -> true
+            ProofQueueStatusFilter.PENDING -> proof.status in setOf("SUBMITTED", "RESUBMITTED", "RESUBMISSION_REQUESTED")
+            ProofQueueStatusFilter.APPROVED -> proof.status == "APPROVED"
+            ProofQueueStatusFilter.DECLINED -> proof.status == "REJECTED"
+        }
+        statusMatches &&
+            (tenant.isBlank() || proof.tenantId.contains(tenant, ignoreCase = true)) &&
+            (month.isBlank() || proof.paidAt.take(7) == month)
+    }
+}
 
 data class PropertyPaymentInfo(
     val qrText: String = "",
@@ -188,6 +224,8 @@ class PaymentsViewModel @Inject constructor(
                         allocations = allocationsByPaymentId[row.optString("id")].orEmpty().map { allocation ->
                             allocation.optString("chargeId") to allocation.optLong("amountMinor")
                         },
+                        status = row.optString("status", "POSTED"),
+                        voidReason = row.optString("voidReason").takeIf(String::isNotBlank),
                     )
                 }
                 cacheSnapshot("access-requests", accessData.toString())
@@ -222,6 +260,18 @@ class PaymentsViewModel @Inject constructor(
 
     fun updateField(key: String, value: String) {
         mutableState.value = state.value.copy(fields = state.value.fields + (key to value), errorMessage = null)
+    }
+
+    fun setProofStatusFilter(filter: ProofQueueStatusFilter) {
+        mutableState.value = state.value.copy(proofQueueStatusFilter = filter)
+    }
+
+    fun setProofTenantFilter(value: String) {
+        mutableState.value = state.value.copy(proofTenantFilter = value)
+    }
+
+    fun setProofMonthFilter(value: String) {
+        mutableState.value = state.value.copy(proofMonthFilter = value)
     }
 
     fun showError(message: String) {
@@ -306,6 +356,18 @@ class PaymentsViewModel @Inject constructor(
                         .put("amountMinor", amount),
                 ))
                 .put("note", values["cashNote"].orEmpty()),
+        )
+    }
+
+    fun voidPayment(payment: PaymentRecord) {
+        val reason = state.value.fields["paymentVoidReason:${payment.id}"].orEmpty().trim()
+        if (reason.isBlank()) {
+            mutableState.value = state.value.copy(errorMessage = "A reason is required to void a payment.")
+            return
+        }
+        mutate(
+            "voidPayment",
+            JSONObject().put("paymentId", payment.id).put("reason", reason),
         )
     }
 
@@ -458,6 +520,8 @@ class PaymentsViewModel @Inject constructor(
                 paymentData?.optJSONArray("allocations").objects()
                     .filter { it.optString("paymentId") == row.optString("id") }
                     .map { it.optString("chargeId") to it.optLong("amountMinor") },
+                row.optString("status", "POSTED"),
+                row.optString("voidReason").takeIf(String::isNotBlank),
             )
         }
         val notifications = notificationJson?.let(::JSONObject)

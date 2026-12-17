@@ -313,6 +313,35 @@ RentEase.Payments = (function () {
     return paymentRecord(payment);
   }
 
+  function voidPayment(mapping, actor, payload) {
+    var spreadsheet = SpreadsheetApp.openById(mapping.spreadsheetId);
+    var paymentId = requireText(payload.paymentId, "paymentId", 200);
+    var reason = requireText(payload.reason, "reason", 1000);
+    var payment = readRows(getSheet(spreadsheet, "Payments")).find(function (row) {
+      return String(row.id) === paymentId &&
+        String(row.deleted).toLowerCase() !== "true";
+    });
+    if (!payment) throw apiError("PAYMENT_NOT_FOUND", "Payment was not found.", 404);
+    if (String(payment.status).toUpperCase() !== "POSTED") {
+      throw apiError("PAYMENT_NOT_POSTED", "Only a posted payment can be voided.", 409);
+    }
+    var now = new Date().toISOString();
+    var nowEpoch = Date.now();
+    updateRow(getSheet(spreadsheet, "Payments"), paymentId, {
+      status: "VOID",
+      voidReason: reason,
+      updatedAt: now,
+      updatedAtEpochMillis: nowEpoch,
+      updatedBy: actor.email
+    });
+    appendAudit(spreadsheet, actor.email, "PAYMENT_VOIDED", paymentId, {
+      reason: reason,
+      amountMinor: Number(payment.amountMinor || 0),
+      sourceProofId: String(payment.sourceProofId || "")
+    }, now, "Payment");
+    return { paymentId: paymentId, status: "VOID", reason: reason };
+  }
+
   function getProofAsset(mapping, payload) {
     var spreadsheet = SpreadsheetApp.openById(mapping.spreadsheetId);
     var fileRow = readRows(getSheet(spreadsheet, "ProofFiles")).find(function (row) {
@@ -764,6 +793,7 @@ RentEase.Payments = (function () {
       source: String(row.source || ""),
       sourceProofId: String(row.sourceProofId || ""),
       status: String(row.status || ""),
+      voidReason: String(row.voidReason || ""),
       createdAtEpochMillis: Number(row.createdAtEpochMillis || 0),
       updatedAtEpochMillis: Number(row.updatedAtEpochMillis || 0)
     };
@@ -810,7 +840,7 @@ RentEase.Payments = (function () {
       .setValues([headers.map(function (header) { return record[header]; })]);
   }
 
-  function appendAudit(spreadsheet, actorEmail, action, recordId, details, now) {
+  function appendAudit(spreadsheet, actorEmail, action, recordId, details, now, recordType) {
     var sheet = getSheet(spreadsheet, "AuditLog");
     var id = "audit-" + String(recordId) + "-" + String(action).toLowerCase();
     if (readRows(sheet).some(function (row) { return String(row.id) === id; })) return;
@@ -822,7 +852,7 @@ RentEase.Payments = (function () {
       deleted: false,
       actorEmail: actorEmail,
       action: action,
-      recordType: "PaymentProof",
+      recordType: recordType || "PaymentProof",
       recordId: String(recordId),
       details: JSON.stringify(details)
     });
@@ -972,161 +1002,6 @@ RentEase.Payments = (function () {
     return Utilities.formatDate(new Date(), timeZone, "yyyy-MM-dd");
   }
 
-  function assessLateFees(mapping) {
-    var lock = LockService.getScriptLock();
-    lock.waitLock(30000);
-    try {
-      var spreadsheet = SpreadsheetApp.openById(mapping.spreadsheetId);
-      var today = propertyLocalDate(spreadsheet, mapping.propertyId);
-      var scheduleRows = readRows(getSheet(spreadsheet, "RentScheduleVersions"));
-      var chargeRows = readRows(getSheet(spreadsheet, "Charges"));
-      var chargeAllocations = readRows(getSheet(spreadsheet, "ChargeAllocations"));
-      var paymentAllocations = readRows(getSheet(spreadsheet, "PaymentAllocations"));
-      var postedPayments = {};
-      readRows(getSheet(spreadsheet, "Payments")).forEach(function (payment) {
-        if (String(payment.status).toUpperCase() === "POSTED" &&
-            String(payment.deleted).toLowerCase() !== "true") {
-          postedPayments[String(payment.id)] = true;
-        }
-      });
-      var existingOccurrences = {};
-      chargeRows.forEach(function (charge) {
-        if (charge.occurrenceKey) existingOccurrences[String(charge.occurrenceKey)] = true;
-      });
-      var assessed = [];
-      chargeRows.filter(function (charge) {
-        return String(charge.status).toUpperCase() === "POSTED" &&
-          String(charge.propertyId) === String(mapping.propertyId) &&
-          ["RENT", "ADDITIONAL", "ADJUSTMENT"].indexOf(String(charge.kind)) >= 0 &&
-          Number(charge.amountMinor) > 0 &&
-          String(charge.deleted).toLowerCase() !== "true" &&
-          !/^late fee\b/i.test(String(charge.description || ""));
-      }).forEach(function (charge) {
-        var occurrenceKey = "late-fee:" + String(charge.id);
-        if (existingOccurrences[occurrenceKey]) return;
-        var schedule = scheduleRows.find(function (row) {
-          return String(row.id) === String(charge.scheduleVersionId) &&
-            String(row.deleted).toLowerCase() !== "true";
-        });
-        if (!schedule) return;
-        var graceDays = Number(schedule.graceDays || 0);
-        var feeAmountMinor = Number(schedule.lateFeeAmountMinor || 0);
-        if (!Number.isSafeInteger(graceDays) || graceDays < 0 ||
-            !Number.isSafeInteger(feeAmountMinor) || feeAmountMinor <= 0 ||
-            !isPastGracePeriod(charge.dueDate, graceDays, today)) return;
-        var unpaidShares = chargeAllocations.filter(function (allocation) {
-          return String(allocation.chargeId) === String(charge.id) &&
-            Number(allocation.amountMinor) > 0 &&
-            String(allocation.deleted).toLowerCase() !== "true";
-        }).map(function (allocation) {
-          var paid = paymentAllocations.reduce(function (sum, paymentAllocation) {
-            return sum + (String(paymentAllocation.chargeId) === String(charge.id) &&
-              String(paymentAllocation.tenantId) === String(allocation.tenantId) &&
-              postedPayments[String(paymentAllocation.paymentId)] &&
-              String(paymentAllocation.deleted).toLowerCase() !== "true"
-              ? Number(paymentAllocation.amountMinor || 0)
-              : 0);
-          }, 0);
-          return {
-            tenantId: String(allocation.tenantId),
-            unpaidMinor: Math.max(0, Number(allocation.amountMinor) - paid)
-          };
-        }).filter(function (share) { return share.unpaidMinor > 0; });
-        if (!unpaidShares.length) return;
-        var distributions = allocateProportionally(feeAmountMinor, unpaidShares);
-        var now = new Date().toISOString();
-        var nowEpoch = Date.now();
-        var feeChargeId = "latefee-" + String(charge.id);
-        appendRow(getSheet(spreadsheet, "Charges"), "Charges", {
-          id: feeChargeId,
-          tenancyId: String(charge.tenancyId),
-          kind: "ADDITIONAL",
-          status: "POSTED",
-          description: "Late fee",
-          amountMinor: feeAmountMinor,
-          dueDate: today,
-          propertyId: String(mapping.propertyId),
-          scheduleVersionId: String(schedule.id),
-          occurrenceKey: occurrenceKey,
-          periodStartDate: String(charge.periodStartDate || ""),
-          periodEndDate: String(charge.periodEndDate || ""),
-          originalChargeId: "",
-          correctionReason: "",
-          createdAtEpochMillis: nowEpoch,
-          postedAtEpochMillis: nowEpoch,
-          createdAt: now,
-          updatedAt: now,
-          updatedBy: "billing-maintenance",
-          deleted: false
-        });
-        distributions.forEach(function (share) {
-          appendRow(getSheet(spreadsheet, "ChargeAllocations"), "ChargeAllocations", {
-            id: feeChargeId + "-" + share.tenantId,
-            chargeId: feeChargeId,
-            tenantId: share.tenantId,
-            amountMinor: share.amountMinor,
-            createdAt: now,
-            updatedAt: now,
-            updatedBy: "billing-maintenance",
-            deleted: false
-          });
-        });
-        appendAudit(spreadsheet, "billing-maintenance", "LATE_FEE_ASSESSED", feeChargeId, {
-          sourceChargeId: String(charge.id),
-          amountMinor: feeAmountMinor,
-          allocations: distributions
-        }, now);
-        distributions.forEach(function (share) {
-          RentEase.Notifications.notifyEmail(
-            mapping,
-            tenantEmail(spreadsheet, share.tenantId),
-            "LATE_FEE_ASSESSED",
-            "Charge",
-            feeChargeId,
-            "A late fee was added for an overdue charge."
-          );
-        });
-        existingOccurrences[occurrenceKey] = true;
-        assessed.push(feeChargeId);
-      });
-      return { assessedChargeIds: assessed };
-    } finally {
-      lock.releaseLock();
-    }
-  }
-
-  function allocateProportionally(totalMinor, shares) {
-    var totalUnpaid = shares.reduce(function (sum, share) { return sum + share.unpaidMinor; }, 0);
-    var result = shares.map(function (share) {
-      var exact = totalMinor * share.unpaidMinor / totalUnpaid;
-      return {
-        tenantId: share.tenantId,
-        amountMinor: Math.floor(exact),
-        remainder: exact - Math.floor(exact)
-      };
-    });
-    var remainderMinor = totalMinor - result.reduce(function (sum, share) {
-      return sum + share.amountMinor;
-    }, 0);
-    result.sort(function (left, right) {
-      return right.remainder - left.remainder ||
-        left.tenantId.localeCompare(right.tenantId);
-    });
-    for (var index = 0; index < remainderMinor; index += 1) {
-      result[index % result.length].amountMinor += 1;
-    }
-    return result.filter(function (share) { return share.amountMinor > 0; })
-      .map(function (share) { return { tenantId: share.tenantId, amountMinor: share.amountMinor }; });
-  }
-
-  function isPastGracePeriod(dueDate, graceDays, today) {
-    var due = requireIsoDate(dueDate, "dueDate");
-    var cutoff = new Date(Date.parse(due + "T00:00:00.000Z") + graceDays * 86400000)
-      .toISOString()
-      .slice(0, 10);
-    return String(today) > cutoff;
-  }
-
   function unsignedByte(byte) {
     return (Number(byte) + 256) % 256;
   }
@@ -1138,35 +1013,23 @@ RentEase.Payments = (function () {
     approveProof: approveProof,
     rejectProof: rejectProof,
     recordCashPayment: recordCashPayment,
+    voidPayment: voidPayment,
     getProofAsset: getProofAsset,
     deleteProofFiles: deleteProofFiles,
-    addInvoicePaymentStatuses: addInvoicePaymentStatuses,
-    assessLateFees: assessLateFees
+    addInvoicePaymentStatuses: addInvoicePaymentStatuses
   };
 })();
 
 function runBillingMaintenance() {
-  var results = [];
-  RentEase.Registry.listActivePropertyMappings().forEach(function (mapping) {
-    results.push({
-      propertyId: mapping.propertyId,
-      result: RentEase.Payments.assessLateFees(mapping)
-    });
-  });
-  return results;
+  return [];
 }
 
 function setupBillingMaintenanceTrigger() {
   var triggers = ScriptApp.getProjectTriggers();
-  var exists = triggers.some(function (trigger) {
+  triggers.filter(function (trigger) {
     return trigger.getHandlerFunction() === "runBillingMaintenance";
+  }).forEach(function (trigger) {
+    ScriptApp.deleteTrigger(trigger);
   });
-  if (!exists) {
-    ScriptApp.newTrigger("runBillingMaintenance")
-      .timeBased()
-      .everyDays(1)
-      .atHour(3)
-      .create();
-  }
-  return "Daily billing maintenance trigger is ready.";
+  return "Late-fee automation is disabled.";
 }

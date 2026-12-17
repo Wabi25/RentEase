@@ -28,6 +28,7 @@ class DemoBackendRepository @Inject constructor() : BackendRepository {
             .put("attachments", JSONArray()),
     )
     private val payments = mutableListOf<JSONObject>()
+    private val auditLogs = mutableListOf<JSONObject>()
     private val invoices = mutableListOf(
         JSONObject()
             .put("id", "demo-invoice-1")
@@ -69,7 +70,7 @@ class DemoBackendRepository @Inject constructor() : BackendRepository {
             idempotencyKey?.let(idempotentResponses::get)?.let { return@synchronized it }
             val data = executeDemoRequest(request)
             val status = data.optString("status")
-            val response = if (status == "NOT_FOUND" || status == "NOT_PENDING") {
+            val response = if (status in setOf("NOT_FOUND", "NOT_PENDING", "NOT_POSTED")) {
                 BackendResponse(
                     httpStatus = 409,
                     ok = false,
@@ -145,6 +146,7 @@ class DemoBackendRepository @Inject constructor() : BackendRepository {
             .put("proofs", JSONArray().apply { proofs.forEach { put(JSONObject(it.toString())) } })
             .put("payments", JSONArray().apply { payments.forEach { put(JSONObject(it.toString())) } })
             .put("allocations", JSONArray())
+            .put("auditLogs", JSONArray().apply { auditLogs.forEach { put(JSONObject(it.toString())) } })
         "listNotifications" -> JSONObject()
             .put("notifications", JSONArray().apply { notifications.forEach { put(JSONObject(it.toString())) } })
         "getTenantPaymentInfo" -> JSONObject().put("paymentInfo", JSONObject(paymentInfo.toString()))
@@ -163,6 +165,7 @@ class DemoBackendRepository @Inject constructor() : BackendRepository {
         "approveProof" -> updateProof(request, "APPROVED")
         "rejectProof", "requestProofResubmission" -> updateProof(request, "REJECTED")
         "recordCashPayment" -> recordCashPayment(request)
+        "voidPayment" -> voidPayment(request)
         "markNotificationRead" -> JSONObject().put("updated", true)
         "getProofAsset" -> JSONObject()
             .put("name", "demo-proof.jpg")
@@ -240,6 +243,7 @@ class DemoBackendRepository @Inject constructor() : BackendRepository {
                 .put("paidAt", proof.optString("paidAt"))
                 .put("method", proof.optString("method"))
                 .put("source", "proof")
+                .put("status", "POSTED")
             payments += payment
         }
         return JSONObject().put("proof", JSONObject(proof.toString()))
@@ -254,9 +258,34 @@ class DemoBackendRepository @Inject constructor() : BackendRepository {
             .put("paidAt", payload.optString("paidAt"))
             .put("method", "cash")
             .put("source", "manual")
+            .put("status", "POSTED")
         payments.removeAll { it.optString("id") == payment.optString("id") }
         payments += payment
         return JSONObject().put("payment", JSONObject(payment.toString()))
+    }
+
+    private fun voidPayment(request: BackendRequest): JSONObject {
+        val payload = JSONObject(request.payloadJson)
+        val payment = payments.firstOrNull { it.optString("id") == payload.optString("paymentId") }
+            ?: return JSONObject().put("status", "NOT_FOUND")
+        if (payment.optString("status", "POSTED") != "POSTED") {
+            return JSONObject().put("status", "NOT_POSTED")
+        }
+        val reason = payload.optString("reason").trim()
+        if (reason.isBlank()) throw IllegalArgumentException("A void reason is required.")
+        payment.put("status", "VOID").put("voidReason", reason)
+        val audit = JSONObject()
+            .put("id", "demo-audit-${auditLogs.size + 1}")
+            .put("eventType", "PAYMENT_VOIDED")
+            .put("targetId", payment.optString("id"))
+            .put("reason", reason)
+            .put("createdAt", now())
+        auditLogs += audit
+        return JSONObject()
+            .put("paymentId", payment.optString("id"))
+            .put("status", "VOID")
+            .put("reason", reason)
+            .put("auditLog", JSONObject(audit.toString()))
     }
 
     private fun now(): String = java.time.Instant.now().toString()

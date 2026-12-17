@@ -862,6 +862,38 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
   assert.equal(paidStatus.paymentStatus, "PAID");
   assert.equal(paidStatus.outstandingAmountMinor, 0);
 
+  const voidedCash = request("voidPayment", "admin@example.test", undefined, {
+    paymentId: cash.data.id,
+    reason: "Duplicate cash entry"
+  }, { clientRequestId: "stage5-cash-payment-void" });
+  assert.equal(voidedCash.ok, true, JSON.stringify(voidedCash));
+  assert.equal(voidedCash.data.status, "VOID");
+  const paymentRecords = request("listPaymentRecords", "owner@example.test").data;
+  const voidedPayment = paymentRecords.payments.find((payment) => payment.id === cash.data.id);
+  assert.equal(voidedPayment.status, "VOID");
+  assert.equal(voidedPayment.voidReason, "Duplicate cash entry");
+  const reopenedInvoice = request("listInvoiceRecords", "owner@example.test", undefined, {}, {
+    clientRequestId: "stage5-invoice-after-payment-void"
+  }).data.records.invoices.find((invoice) => invoice.id === invoiceId);
+  assert.equal(reopenedInvoice.paymentStatus, "OVERDUE");
+  assert.equal(reopenedInvoice.outstandingAmountMinor, 500);
+  const auditSheet = property.getSheetByName("AuditLog");
+  const auditRows = auditSheet.rows;
+  const auditHeader = auditRows[0];
+  assert.equal(
+    auditRows.slice(1).some((row) =>
+      row[auditHeader.indexOf("action")] === "PAYMENT_VOIDED" &&
+      row[auditHeader.indexOf("recordType")] === "Payment" &&
+      row[auditHeader.indexOf("recordId")] === cash.data.id
+    ),
+    true
+  );
+  const voidRetry = request("voidPayment", "admin@example.test", undefined, {
+    paymentId: cash.data.id,
+    reason: "Duplicate cash entry"
+  }, { clientRequestId: "stage5-cash-payment-void" });
+  assert.equal(voidRetry.data.status, "VOID");
+
   const savedPaymentInfo = request("saveTenantPaymentInfo", "owner@example.test", undefined, {
     qrText: "gcash://static-property-code",
     instructions: "Transfer to the property GCash account."
@@ -893,90 +925,12 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
   );
 });
 
-test("late fees are assessed once and split proportionally by unpaid tenant share", () => {
-  const secondTenantId = "stage5-shared-tenant";
-  assert.equal(syncBillingRecord("tenants", secondTenantId, {
-    id: secondTenantId,
-    propertyId: seed.propertyId,
-    displayName: "Shared Tenant",
-    email: "shared@example.test",
-    phone: "",
-    createdAtEpochMillis: 100,
-    updatedAtEpochMillis: 100
-  }, "stage5-shared-tenant-create").ok, true);
-  const sharedLinkId = "stage5-shared-link";
-  assert.equal(syncBillingRecord("tenancyTenantLinks", sharedLinkId, {
-    id: sharedLinkId,
-    propertyId: seed.propertyId,
-    tenancyId: approvedAccessResult.tenancyId,
-    tenantId: secondTenantId,
-    moveInDate: "2026-01-01",
-    moveOutDate: null
-  }, "stage5-shared-link-create").ok, true);
-
-  const chargeId = "stage5-shared-overdue-charge";
-  const scheduleVersionId = `access-${pendingAccessRequestId}-schedule`;
-  const charge = {
-    id: chargeId,
-    propertyId: seed.propertyId,
-    tenancyId: approvedAccessResult.tenancyId,
-    scheduleVersionId,
-    occurrenceKey: "stage5-shared-overdue-occurrence",
-    kind: "RENT",
-    status: "DRAFT",
-    description: "Shared rent",
-    amountMinor: 1000,
-    dueDate: "2020-01-31",
-    periodStartDate: "2020-01-01",
-    periodEndDate: "2020-01-31",
-    originalChargeId: null,
-    correctionReason: null,
-    createdAtEpochMillis: 100,
-    postedAtEpochMillis: null
-  };
-  assert.equal(syncBillingRecord("chargeEntries", chargeId, charge, "stage5-shared-charge-draft").ok, true);
-  [
-    { tenantId: approvedAccessResult.tenantId, amountMinor: 700 },
-    { tenantId: secondTenantId, amountMinor: 300 }
-  ].forEach((allocation, index) => {
-    const id = `${chargeId}-${allocation.tenantId}`;
-    assert.equal(syncBillingRecord("chargeTenantAllocations", id, {
-      id,
-      propertyId: seed.propertyId,
-      chargeId,
-      ...allocation
-    }, `stage5-shared-allocation-${index}`).ok, true);
-  });
-  assert.equal(syncBillingRecord("chargeEntries", chargeId, {
-    ...charge,
-    status: "POSTED",
-    postedAtEpochMillis: 200
-  }, "stage5-shared-charge-post").ok, true);
-  const partialPayment = request("recordCashPayment", "owner@example.test", undefined, {
-    tenantId: approvedAccessResult.tenantId,
-    tenancyId: approvedAccessResult.tenancyId,
-    amountMinor: 400,
-    paidAt: "2020-02-01",
-    allocations: [{ chargeId, amountMinor: 400 }]
-  }, { clientRequestId: "stage5-shared-partial-payment" });
-  assert.equal(partialPayment.ok, true, JSON.stringify(partialPayment));
-
-  const mapping = fakeContext.RentEase.Registry.getProperty(seed.propertyId);
-  const assessed = fakeContext.RentEase.Payments.assessLateFees(mapping);
-  assert.deepEqual(Array.from(assessed.assessedChargeIds), [`latefee-${chargeId}`]);
-  const allocations = property.getSheetByName("ChargeAllocations");
-  const rows = allocations.getRange(1, 1, allocations.getLastRow(), allocations.getLastColumn()).getValues();
-  const headers = rows[0];
-  const lateFeeRows = rows.slice(1).filter((row) =>
-    row[headers.indexOf("chargeId")] === `latefee-${chargeId}`
-  );
-  assert.equal(lateFeeRows.length, 2);
-  assert.deepEqual(
-    lateFeeRows.map((row) => row[headers.indexOf("amountMinor")]).sort((a, b) => a - b),
-    [1250, 1250]
-  );
-  const retry = fakeContext.RentEase.Payments.assessLateFees(mapping);
-  assert.equal(retry.assessedChargeIds.length, 0);
+test("late-fee terms are stored without automatic assessment", () => {
+  const schedule = property.getSheetByName("RentScheduleVersions");
+  assert.equal(schedule.rows[0].includes("graceDays"), true);
+  assert.equal(schedule.rows[0].includes("lateFeeAmountMinor"), true);
+  assert.equal(fakeContext.RentEase.Payments.assessLateFees, undefined);
+  assert.deepEqual(Array.from(fakeContext.runBillingMaintenance()), []);
 });
 
 test("unregistered endpoints fail closed for managers and viewers", () => {
@@ -1585,7 +1539,7 @@ test("property spreadsheet schema migrates approved address and invite reservati
     ["street", "city", "region", "postalCode", "archivedAtEpochMillis"]
   );
   assert.equal(legacyInvites.rows[0].at(-1), "reservedByRequestId");
-  assert.equal(settings.rows[1][6], 5);
+  assert.equal(settings.rows[1][6], 6);
 });
 
 test("schema v2 migration appends tenant and billing columns without moving existing data", () => {
@@ -1621,7 +1575,7 @@ test("schema v2 migration appends tenant and billing columns without moving exis
   assert.equal(tenants.rows[0].at(-1), "updatedAtEpochMillis");
   assert.equal(charges.rows[1][5], "tenancy-1");
   assert.equal(charges.rows[0].at(-1), "postedAtEpochMillis");
-  assert.equal(settings.rows[1][6], 5);
+  assert.equal(settings.rows[1][6], 6);
 });
 
 test("schema v3 migration appends invoice fields and preserves existing values", () => {
@@ -1657,10 +1611,10 @@ test("schema v3 migration appends invoice fields and preserves existing values",
   assert.equal(invoices.rows[0].at(-1), "updatedAtEpochMillis");
   assert.equal(lines.rows[1][8], 1000);
   assert.equal(lines.rows[0].at(-1), "description");
-  assert.equal(settings.rows[1][6], 5);
+  assert.equal(settings.rows[1][6], 6);
 });
 
-test("schema v4 migration adds Stage 5 columns and preserves pending access history", () => {
+test("schema v4 migration adds Stage 5 fields including payment void metadata", () => {
   const accessRequests = sheetFromRows([
     common.concat([
       "email", "name", "phone", "unitRequested", "inviteId", "status", "clientRequestId",
@@ -1718,11 +1672,12 @@ test("schema v4 migration adds Stage 5 columns and preserves pending access hist
   assert.equal(rentSchedules.rows[1][9], "2026-01-05");
   assert.equal(rentSchedules.rows[0].at(-1), "lateFeeAmountMinor");
   assert.equal(payments.rows[0][10], "tenancyId");
+  assert.equal(payments.rows[0].includes("voidReason"), true);
   assert.equal(paymentProofs.rows[0][10], "tenancyId");
   assert.equal(notifications.rows[0].at(-1), "updatedAtEpochMillis");
   assert.ok(migrationSheet.getSheetByName("ProofFiles"));
   assert.ok(migrationSheet.getSheetByName("PaymentAllocations"));
-  assert.equal(settings.rows[1][6], 5);
+  assert.equal(settings.rows[1][6], 6);
 });
 
 test("owner/admin role grants and email-bound single-use invites are enforced", () => {

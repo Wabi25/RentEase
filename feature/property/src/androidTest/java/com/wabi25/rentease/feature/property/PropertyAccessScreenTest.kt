@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.wabi25.rentease.core.designsystem.theme.RentEaseTheme
 import com.wabi25.rentease.core.domain.property.PropertyAccessMember
+import com.wabi25.rentease.core.domain.backend.BackendProvider
 import com.wabi25.rentease.core.model.PropertyRole
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -99,5 +100,43 @@ class PropertyAccessScreenTest {
         composeRule.onNodeWithText("owner@example.test · owner").assertIsDisplayed()
         composeRule.onAllNodesWithText("Invite by email").assertCountEquals(0)
         composeRule.onAllNodesWithText("Remove").assertCountEquals(0)
+    }
+
+    @Test
+    fun supabaseManagerCanCreateAndCopyTenantAccessCode() {
+        var created = false
+        var copiedCode: String? = null
+        composeRule.setContent {
+            RentEaseTheme {
+                PropertyAccessScreen(
+                    state = PropertyAccessUiState(
+                        propertyId = "property-1",
+                        currentRole = PropertyRole.OWNER,
+                        backendProvider = BackendProvider.SUPABASE,
+                        tenantAccessCode = "invite-code-123",
+                        isLoading = false,
+                    ),
+                    canChangeMember = { false },
+                    onBack = {},
+                    onRefresh = {},
+                    onInviteEmailChange = {},
+                    onInviteRoleChange = {},
+                    onSendInvite = {},
+                    onSetMemberRole = { _, _ -> },
+                    onRemoveMember = {},
+                    onRevokeInvite = {},
+                    onCreateTenantAccessCode = { created = true },
+                    onCopyTenantAccessCode = { copiedCode = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Create tenant access code").performClick()
+        composeRule.onNodeWithText("Copy code").performClick()
+
+        composeRule.runOnIdle {
+            assertEquals(true, created)
+            assertEquals("invite-code-123", copiedCode)
+        }
     }
 }

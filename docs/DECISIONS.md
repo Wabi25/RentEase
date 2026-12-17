@@ -8,8 +8,9 @@
 - A declined proof remains in history and a tenant may submit a new proof referring to the rejected proof. Proofs are never auto-confirmed from a reference number or image.
 - Owners can configure one static QR payload and payment instructions; tenants can view/copy these details and open issued invoices as PDFs. This is not a payment processor or confirmation mechanism: payments become confirmed only after a manager approves a proof.
 - The Supabase tenant invoice endpoint currently maps the Stage 0 invoice schema into the portal contract with default PHP currency and no invoice-line detail. It is not full parity with the Sheets invoice model.
-- Manual payment voiding, complete review filters, and Android local-notification delivery are not implemented end-to-end in this branch.
-- Late-fee fields are stored for future use; no late-fee calculation or automation is enabled in Stage 5.
+- Payment reviews can be filtered by status, tenant ID, and month. Voiding requires a reason, reverses active allocations, and writes an audit record on each backend.
+- Tenant approval/decline alerts are available in-app and as local Android notifications. Android 13+ users grant notification permission from Account.
+- Late-fee fields are stored for future use. Existing Apps Script billing triggers are removed when the maintenance setup function is run; the retained legacy handler is a no-op.
 - A CSV export/import migration from Sheets to Supabase is deferred. This build does not move records between backends.
-- A JVM contract test currently exercises DEMO behavior; Apps Script endpoint tests exercise SHEETS behavior. Matching behavior tests against a local Supabase server, Compose tests for the full tenant/request/review flow, and Supabase live/storage integration tests remain incomplete. The current pgTAP assertions cover migration surfaces, not end-to-end behavior.
-- Supabase backend behavior and live OAuth/Storage integration are not considered verified until the local database/storage tests and a configured real project have passed.
+- The JVM contract suite exercises DEMO behavior; Apps Script endpoint tests exercise SHEETS behavior. Supabase behavior is covered by pgTAP/RLS and Storage API tests when run against local Supabase; the current environment could not start Docker, so those results are unverified.
+- Real Apps Script deployment, Supabase OAuth/Storage, real Google sign-in, and invoice PDF rendering/sharing on a physical device require user configuration and on-device verification.

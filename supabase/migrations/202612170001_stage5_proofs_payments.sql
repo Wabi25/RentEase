@@ -46,6 +46,11 @@ alter table public.proofs
     add column if not exists revision_number integer not null default 1 check (revision_number > 0),
     add column if not exists supersedes_proof_id uuid references public.proofs (id) on delete set null;
 
+alter table public.payments
+    add column if not exists status text not null default 'posted'
+        check (status in ('posted', 'void')),
+    add column if not exists void_reason text;
+
 create index proofs_reference_lookup_idx
     on public.proofs (owner_id, lower(btrim(reference)))
     where reference is not null and length(btrim(reference)) > 0 and deleted_at is null;
@@ -267,6 +272,7 @@ declare
     proof_row public.proofs%rowtype;
     tenant_row public.tenants%rowtype;
     lease_row public.leases%rowtype;
+    payment_row public.payments%rowtype;
     result jsonb;
     cached_response jsonb;
     code_value text;
@@ -287,8 +293,11 @@ begin
     if p_endpoint in (
         'requestAccess', 'approveAccessRequest', 'rejectAccessRequest',
         'uploadProof', 'approveProof', 'rejectProof', 'requestProofResubmission',
-        'recordCashPayment', 'markNotificationRead', 'createAccessCode',
+        'recordCashPayment', 'voidPayment', 'markNotificationRead', 'createAccessCode',
         'saveTenantPaymentInfo'
+    ) and not (
+        p_endpoint = 'requestAccess'
+        and lower(coalesce(p_payload ->> 'operation', '')) = 'status'
     ) then
         if p_client_request_id is null then
             raise exception 'clientRequestId is required for mutations' using errcode = '22023';
@@ -454,6 +463,27 @@ begin
             );
             result := jsonb_build_object('ok', true, 'data', jsonb_build_object('code', code_value));
         when 'requestAccess' then
+            if lower(coalesce(p_payload ->> 'operation', '')) = 'status' then
+                select r.* into request_row
+                from public.tenant_access_requests r
+                where r.id = (p_payload ->> 'requestId')::uuid
+                  and r.user_id = actor
+                  and r.property_id = p_property_id;
+                if request_row.id is null then
+                    raise exception 'access request was not found' using errcode = 'P0002';
+                end if;
+                result := jsonb_build_object(
+                    'ok', true,
+                    'data', jsonb_build_object(
+                        'requestId', request_row.id,
+                        'propertyId', request_row.property_id,
+                        'status', upper(request_row.status),
+                        'tenantId', coalesce(request_row.tenant_id::text, ''),
+                        'tenancyId', coalesce(request_row.lease_id::text, ''),
+                        'rejectionReason', coalesce(request_row.rejection_reason, '')
+                    )
+                );
+            else
             select p.* into property_row
             from public.properties p
             join public.property_access_codes c
@@ -489,6 +519,7 @@ begin
                     'consent', jsonb_build_object('version', '1', 'acceptedAt', now())
                 )
             );
+            end if;
         when 'listAccessRequests' then
             select p.* into property_row from public.properties p
             where p.id = p_property_id and p.deleted_at is null;
@@ -793,6 +824,45 @@ begin
                 tenant_row.owner_id, lease_row.property_id, actor, 'manual_payment_recorded',
                 new_payment_id, jsonb_build_object('amount', amount_value)
             );
+        when 'voidPayment' then
+            select pm.* into payment_row
+            from public.payments pm
+            join public.leases l on l.owner_id = pm.owner_id and l.id = pm.lease_id
+            where pm.id = (p_payload ->> 'paymentId')::uuid
+              and l.property_id = p_property_id
+              and pm.deleted_at is null
+            for update of pm;
+            if payment_row.id is null
+                or not public.can_read_property(payment_row.owner_id, p_property_id)
+                or not public.can_write_owner(payment_row.owner_id) then
+                raise exception 'not authorized to void payment' using errcode = '42501';
+            end if;
+            if payment_row.status <> 'posted' then
+                raise exception 'only posted payments can be voided' using errcode = '22023';
+            end if;
+            if length(btrim(coalesce(p_payload ->> 'reason', ''))) = 0 then
+                raise exception 'void reason is required' using errcode = '22023';
+            end if;
+            update public.payment_allocations
+            set deleted_at = now(), client_mutation_id = gen_random_uuid(), updated_at = now()
+            where owner_id = payment_row.owner_id
+              and payment_id = payment_row.id
+              and deleted_at is null;
+            update public.payments
+            set status = 'void', void_reason = btrim(p_payload ->> 'reason'),
+                client_mutation_id = gen_random_uuid(), updated_at = now()
+            where id = payment_row.id;
+            insert into public.audit_logs (owner_id, property_id, actor_id, event_type, target_id, details)
+            values (
+                payment_row.owner_id, p_property_id, actor, 'payment_voided', payment_row.id,
+                jsonb_build_object('reason', btrim(p_payload ->> 'reason'), 'amount', payment_row.amount)
+            );
+            result := jsonb_build_object(
+                'ok', true,
+                'data', jsonb_build_object(
+                    'paymentId', payment_row.id, 'status', 'VOID', 'reason', btrim(p_payload ->> 'reason')
+                )
+            );
         when 'listMyProofs' then
             result := jsonb_build_object(
                 'ok', true,
@@ -886,7 +956,8 @@ begin
                     coalesce((
                         select jsonb_agg(jsonb_build_object(
                             'id', pm.id, 'tenantId', pm.tenant_id, 'amountMinor', (pm.amount * 100)::bigint,
-                            'paidAt', pm.paid_at, 'method', pm.method, 'source', 'manual'
+                            'paidAt', pm.paid_at, 'method', pm.method, 'source', 'manual',
+                            'status', upper(pm.status), 'voidReason', pm.void_reason
                         ) order by pm.paid_at desc)
                         from public.payments pm
                         join public.leases l on l.owner_id = pm.owner_id and l.id = pm.lease_id
@@ -943,6 +1014,7 @@ begin
         'requestAccess', 'approveAccessRequest', 'rejectAccessRequest',
         'uploadProof', 'approveProof', 'rejectProof', 'requestProofResubmission',
         'recordCashPayment', 'markNotificationRead', 'createAccessCode',
+        'voidPayment',
         'saveTenantPaymentInfo'
     ) then
         update public.api_idempotency

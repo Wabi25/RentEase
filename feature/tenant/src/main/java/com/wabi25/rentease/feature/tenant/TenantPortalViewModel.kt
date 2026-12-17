@@ -1,7 +1,15 @@
 package com.wabi25.rentease.feature.tenant
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.wabi25.rentease.core.database.BackendCacheDao
 import com.wabi25.rentease.core.database.BackendCacheEntity
 import com.wabi25.rentease.core.database.SyncOutboxDao
@@ -10,6 +18,7 @@ import com.wabi25.rentease.core.domain.auth.GoogleIdentityTokenProvider
 import com.wabi25.rentease.core.domain.backend.BackendRepository
 import com.wabi25.rentease.core.domain.backend.BackendRequest
 import com.wabi25.rentease.core.sync.proof.TenantProofSyncScheduler
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
@@ -91,6 +100,7 @@ data class ProofFileData(
 
 @HiltViewModel
 class TenantPortalViewModel @Inject constructor(
+    @param:ApplicationContext private val context: Context,
     private val backendRepository: BackendRepository,
     private val tokenProvider: GoogleIdentityTokenProvider,
     private val outboxDao: SyncOutboxDao,
@@ -100,10 +110,10 @@ class TenantPortalViewModel @Inject constructor(
     private val mutableState = MutableStateFlow(TenantPortalUiState())
     val state = mutableState.asStateFlow()
 
-    fun observeCache(propertyId: String) {
+    fun observeCache(userId: String, propertyId: String) {
         viewModelScope.launch {
             cacheDao.observe(propertyId, CACHE_TYPE).collectLatest { records ->
-                records.firstOrNull()?.let { applySnapshot(it.payloadJson) }
+                records.firstOrNull()?.let { applySnapshot(it.payloadJson, userId, propertyId) }
             }
         }
     }
@@ -196,7 +206,7 @@ class TenantPortalViewModel @Inject constructor(
                         ),
                     ),
                 )
-                applySnapshot(data.toString())
+                applySnapshot(data.toString(), userId, propertyId, notifyStatusChanges = true)
                 mutableState.value = state.value.copy(
                     isLoading = false,
                     isRefreshing = false,
@@ -341,7 +351,12 @@ class TenantPortalViewModel @Inject constructor(
         mutableState.value = state.value.copy(errorMessage = message)
     }
 
-    private fun applySnapshot(snapshot: String) {
+    private fun applySnapshot(
+        snapshot: String,
+        userId: String,
+        propertyId: String,
+        notifyStatusChanges: Boolean = false,
+    ) {
         val data = JSONObject(snapshot)
         val proofs = data.optJSONArray("proofs").toJsonObjects().map { proof ->
             ProofSubmission(
@@ -356,6 +371,17 @@ class TenantPortalViewModel @Inject constructor(
                 chargeIds = proof.optJSONArray("chargeIds").toStringList(),
             )
         }
+        val preferences = context.getSharedPreferences(STATUS_PREFERENCES, Context.MODE_PRIVATE)
+        val statusKeyPrefix = "$userId:$propertyId:"
+        val knownStatuses = proofs.mapNotNull { proof ->
+            preferences.getString(statusKeyPrefix + proof.id, null)?.let { proof.id to it }
+        }.toMap()
+        if (notifyStatusChanges) {
+            proofDecisionTransitions(knownStatuses, proofs).forEach(::notifyProofDecision)
+        }
+        preferences.edit().apply {
+            proofs.forEach { proof -> putString(statusKeyPrefix + proof.id, proof.status) }
+        }.apply()
         val dueOptions = data.optJSONArray("dueOptions").toJsonObjects().map { due ->
             ProofDueOption(
                 chargeId = due.optString("chargeId"),
@@ -364,6 +390,7 @@ class TenantPortalViewModel @Inject constructor(
                 dueDate = due.optString("dueDate"),
             )
         }
+
         val notifications = data.optJSONArray("notifications").toJsonObjects().map { notification ->
             "${notification.optString("title")}: ${notification.optString("message")}"
         }
@@ -375,6 +402,36 @@ class TenantPortalViewModel @Inject constructor(
         )
     }
 
+    private fun notifyProofDecision(proof: ProofSubmission) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    NOTIFICATION_CHANNEL_ID,
+                    "Payment proof updates",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ),
+            )
+        }
+        val approved = proof.status == "APPROVED"
+        manager.notify(
+            proof.id.hashCode(),
+            NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(if (approved) "Payment approved" else "Payment proof declined")
+                .setContentText(
+                    if (approved) "Your landlord approved your payment proof."
+                    else proof.rejectionReason ?: "Your landlord declined your payment proof.",
+                )
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
     private fun JSONArray?.toJsonObjects(): List<JSONObject> =
         (0 until (this?.length() ?: 0)).mapNotNull { index -> this?.optJSONObject(index) }
 
@@ -383,5 +440,16 @@ class TenantPortalViewModel @Inject constructor(
 
     private companion object {
         const val CACHE_TYPE = "tenant-proof-snapshot"
+        const val STATUS_PREFERENCES = "tenant_proof_status_notifications"
+        const val NOTIFICATION_CHANNEL_ID = "tenant-payment-proof-updates"
     }
+}
+
+internal fun proofDecisionTransitions(
+    previousStatuses: Map<String, String>,
+    proofs: List<ProofSubmission>,
+): List<ProofSubmission> = proofs.filter { proof ->
+    previousStatuses[proof.id] != null &&
+        previousStatuses[proof.id] != proof.status &&
+        proof.status in setOf("APPROVED", "REJECTED")
 }

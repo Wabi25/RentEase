@@ -3,6 +3,7 @@ package com.wabi25.rentease.core.database
 import android.content.Context
 import androidx.room.Room
 import com.wabi25.rentease.core.domain.auth.AuthAccountScope
+import com.wabi25.rentease.core.domain.backend.BackendProvider
 import com.wabi25.rentease.core.domain.backend.BackendProviderSelection
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.MessageDigest
@@ -36,15 +37,14 @@ class BackendCacheDatabaseProvider @Inject constructor(
     }
 
     private fun dao(): BackendCacheDao {
-        val provider = backendProviderSelection.selectedProvider.value.name.lowercase()
-        val account = accountScope.currentAccountId().orEmpty().ifBlank { "signed-out" }
-        val accountDigest = MessageDigest.getInstance("SHA-256")
-            .digest(account.toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte) }
-        val name = "rentease-cache-$provider-$accountDigest.db"
+        val identity = backendCacheIdentity(
+            backendProviderSelection.selectedProvider.value,
+            accountScope.currentAccountId().orEmpty(),
+            "",
+        )
         val database = synchronized(databases) {
-            databases.getOrPut(name) {
-                Room.databaseBuilder(context, RentEaseDatabase::class.java, name)
+            databases.getOrPut(identity.databaseName) {
+                Room.databaseBuilder(context, RentEaseDatabase::class.java, identity.databaseName)
                     .addMigrations(
                         RentEaseDatabase.MIGRATION_1_2,
                         RentEaseDatabase.MIGRATION_2_3,
@@ -58,5 +58,29 @@ class BackendCacheDatabaseProvider @Inject constructor(
     }
 
     private fun scopedPropertyId(propertyId: String): String =
-        "${backendProviderSelection.selectedProvider.value.name}:${accountScope.currentAccountId().orEmpty()}:$propertyId"
+        backendCacheIdentity(
+            backendProviderSelection.selectedProvider.value,
+            accountScope.currentAccountId().orEmpty(),
+            propertyId,
+        ).scopedPropertyId
+}
+
+internal data class BackendCacheIdentity(
+    val databaseName: String,
+    val scopedPropertyId: String,
+)
+
+internal fun backendCacheIdentity(
+    provider: BackendProvider,
+    accountId: String,
+    propertyId: String,
+): BackendCacheIdentity {
+    val account = accountId.ifBlank { "signed-out" }
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(account.toByteArray(Charsets.UTF_8))
+        .joinToString("") { byte -> "%02x".format(byte) }
+    return BackendCacheIdentity(
+        databaseName = "rentease-cache-${provider.name.lowercase()}-$digest.db",
+        scopedPropertyId = "${provider.name}:$account:$propertyId",
+    )
 }

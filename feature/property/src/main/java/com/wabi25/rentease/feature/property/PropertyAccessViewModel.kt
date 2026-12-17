@@ -9,6 +9,8 @@ import com.wabi25.rentease.core.domain.property.PropertyAccessRepository
 import com.wabi25.rentease.core.domain.property.PropertyInvitation
 import com.wabi25.rentease.core.domain.property.RequestPropertySyncUseCase
 import com.wabi25.rentease.core.domain.auth.ObserveAuthUserUseCase
+import com.wabi25.rentease.core.domain.backend.BackendProvider
+import com.wabi25.rentease.core.domain.backend.BackendProviderSelection
 import com.wabi25.rentease.core.model.PropertyRole
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -28,6 +30,8 @@ data class PropertyAccessUiState(
     val invitations: List<PropertyInvitation> = emptyList(),
     val inviteEmail: String = "",
     val inviteRole: String = "viewer",
+    val backendProvider: BackendProvider = BackendProvider.DEMO,
+    val tenantAccessCode: String? = null,
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     val message: String? = null,
@@ -44,6 +48,7 @@ class PropertyAccessViewModel @Inject constructor(
     private val observePropertyMembers: ObservePropertyMembersUseCase,
     private val requestPropertySync: RequestPropertySyncUseCase,
     private val accessRepository: PropertyAccessRepository,
+    private val backendProviderSelection: BackendProviderSelection,
 ) : ViewModel() {
     private val userId: String = checkNotNull(savedStateHandle["userId"])
     private val propertyId: String = checkNotNull(savedStateHandle["propertyId"])
@@ -55,6 +60,11 @@ class PropertyAccessViewModel @Inject constructor(
 
     init {
         requestPropertySync(userId)
+        viewModelScope.launch {
+            backendProviderSelection.selectedProvider.collect { provider ->
+                mutableState.update { it.copy(backendProvider = provider) }
+            }
+        }
         viewModelScope.launch {
             observeAuthUser().collect { user ->
                 mutableState.update { it.copy(currentUserEmail = user?.email) }
@@ -141,6 +151,33 @@ class PropertyAccessViewModel @Inject constructor(
         if (!state.value.canManageAccess || invite.status != "ACTIVE") return
         performMutation("Invitation revoked.") {
             accessRepository.revokeInvite(userId, propertyId, invite.id)
+        }
+    }
+
+    fun createTenantAccessCode() {
+        if (!state.value.canManageAccess || state.value.backendProvider != BackendProvider.SUPABASE) return
+        if (state.value.isSaving) return
+        viewModelScope.launch {
+            mutableState.update { it.copy(isSaving = true, errorMessage = null, message = null) }
+            try {
+                val code = accessRepository.createAccessCode(userId, propertyId)
+                mutableState.update {
+                    it.copy(
+                        isSaving = false,
+                        tenantAccessCode = code,
+                        message = "Share this code and the property ID with the tenant.",
+                    )
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                mutableState.update {
+                    it.copy(
+                        isSaving = false,
+                        errorMessage = exception.message ?: "An access code could not be created.",
+                    )
+                }
+            }
         }
     }
 

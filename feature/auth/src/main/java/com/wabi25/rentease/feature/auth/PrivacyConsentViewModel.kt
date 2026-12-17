@@ -71,6 +71,7 @@ class PrivacyConsentViewModel @Inject constructor(
                         .put("inviteCode", current.inviteCode.trim())
                         .apply {
                             if (isTenant) {
+                                put("propertyCode", current.inviteCode.trim())
                                 put("name", user.displayName.orEmpty().ifBlank { user.email.orEmpty() })
                                 put("phone", current.phone.trim())
                                 put("unitRequested", current.requestedUnit.trim())

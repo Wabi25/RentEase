@@ -34,23 +34,9 @@ class TenantProofSyncWorker @AssistedInject constructor(
             val entries = outboxDao.getPendingTenantProofUploads(userId)
             val propertyIds = mutableSetOf<String>()
             for (entry in entries) {
-                val propertyId = entry.resourcePath
-                    .removePrefix("properties/")
-                    .substringBefore("/tenantProofUploads/")
-                    .takeIf(String::isNotBlank)
-                    ?: return Result.failure()
-                propertyIds += propertyId
-                val response = backendRepository.execute(
-                    BackendRequest(
-                        endpoint = "uploadProof",
-                        idToken = idToken,
-                        actorId = userId,
-                        propertyId = propertyId,
-                        payloadJson = entry.payloadJson,
-                        clientRequestId = entry.clientRequestId,
-                        mutating = true,
-                    ),
-                )
+                val queuedRequest = entry.toTenantProofSyncRequest(idToken) ?: return Result.failure()
+                propertyIds += queuedRequest.propertyId
+                val response = backendRepository.execute(queuedRequest.request)
                 if (!response.ok) {
                     Log.w(TAG, "Proof upload was rejected (${response.errorCode ?: response.httpStatus}).")
                     return if (response.httpStatus >= 500 || response.errorCode in RETRYABLE_CODES) {

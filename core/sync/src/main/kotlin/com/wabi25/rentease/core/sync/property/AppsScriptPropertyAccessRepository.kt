@@ -108,6 +108,15 @@ class AppsScriptPropertyAccessRepository @Inject constructor(
         )
     }
 
+    override suspend fun createAccessCode(actorUserId: String, propertyId: String): String =
+        execute(
+            actorUserId,
+            propertyId,
+            "createAccessCode",
+            mutating = true,
+        ).optString("code").takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("Backend response is missing its access code.")
+
     private suspend fun execute(
         actorUserId: String,
         propertyId: String,
@@ -132,7 +141,7 @@ class AppsScriptPropertyAccessRepository @Inject constructor(
             throw BackendRequestException(
                 code = response.errorCode ?: "BACKEND_REQUEST_FAILED",
                 httpStatus = response.httpStatus,
-                message = "Apps Script rejected $endpoint (${response.errorCode ?: response.httpStatus}).",
+                message = "The selected backend rejected $endpoint (${response.errorCode ?: response.httpStatus}).",
             )
         }
         return JSONObject(response.responseJson).optJSONObject("data")

@@ -20,6 +20,7 @@ espresso = "3.7.0"
 androidxTestRunner = "1.7.0"
 zxing = "3.5.3"
 orgJson = "20250517"
+robolectric = "4.15.1"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -64,6 +65,7 @@ androidx-test-espresso = { module = "androidx.test.espresso:espresso-core", vers
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 org-json = { module = "org.json:json", version.ref = "orgJson" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

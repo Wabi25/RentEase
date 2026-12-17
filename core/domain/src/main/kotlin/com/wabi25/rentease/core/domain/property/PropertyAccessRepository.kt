@@ -38,4 +38,6 @@ interface PropertyAccessRepository {
     )
 
     suspend fun revokeInvite(actorUserId: String, propertyId: String, inviteId: String)
+
+    suspend fun createAccessCode(actorUserId: String, propertyId: String): String
 }
