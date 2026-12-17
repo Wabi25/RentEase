@@ -10,6 +10,8 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.wabi25.rentease.core.domain.auth.GoogleIdentityTokenProvider as DomainGoogleIdentityTokenProvider
+import com.wabi25.rentease.core.domain.backend.BackendProvider
+import com.wabi25.rentease.core.domain.backend.BackendProviderSelection
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -22,8 +24,16 @@ import org.json.JSONObject
 @Singleton
 class GoogleIdTokenProvider @Inject constructor(
     @param:ApplicationContext private val context: Context,
+    private val backendProviderSelection: BackendProviderSelection,
 ) : DomainGoogleIdentityTokenProvider {
     override suspend fun requestAuthorizedToken(expectedSubject: String): String? {
+        if (backendProviderSelection.selectedProvider.value == BackendProvider.DEMO) {
+            return when (expectedSubject) {
+                DEMO_USER_ID -> DEMO_SIGN_IN_TOKEN
+                DEMO_TENANT_USER_ID -> DEMO_TENANT_SIGN_IN_TOKEN
+                else -> null
+            }
+        }
         val clientIdResource = context.resources.getIdentifier(
             "google_web_client_id",
             "string",
@@ -62,6 +72,13 @@ class GoogleIdTokenProvider @Inject constructor(
         val decoded = Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         JSONObject(String(decoded, Charsets.UTF_8)).optString("sub").takeIf(String::isNotBlank)
     }.getOrNull()
+
+    private companion object {
+        const val DEMO_SIGN_IN_TOKEN = "RENTEASE_DEMO_SIGN_IN"
+        const val DEMO_TENANT_SIGN_IN_TOKEN = "RENTEASE_DEMO_TENANT_SIGN_IN"
+        const val DEMO_USER_ID = "demo-owner"
+        const val DEMO_TENANT_USER_ID = "demo-tenant"
+    }
 }
 
 @Module

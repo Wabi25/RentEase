@@ -1,4 +1,7 @@
 # Copy or merge these values into local.properties. Preserve any existing sdk.dir.
 googleWebClientId=YOUR_WEB_OAUTH_CLIENT_ID
 appsScriptApiUrl=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
+supabaseUrl=https://YOUR_PROJECT_ID.supabase.co
+supabaseAnonKey=YOUR_SUPABASE_ANON_KEY
+backendProvider=DEMO
 privacyNoticeVersion=1

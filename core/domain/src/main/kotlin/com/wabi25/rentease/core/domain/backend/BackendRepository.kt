@@ -1,5 +1,24 @@
 package com.wabi25.rentease.core.domain.backend
 
+import kotlinx.coroutines.flow.StateFlow
+
+enum class BackendProvider {
+    SHEETS,
+    SUPABASE,
+    DEMO;
+
+    companion object {
+        fun from(value: String?): BackendProvider =
+            entries.firstOrNull { it.name.equals(value?.trim(), ignoreCase = true) } ?: DEMO
+    }
+}
+
+interface BackendProviderSelection {
+    val selectedProvider: StateFlow<BackendProvider>
+
+    suspend fun select(provider: BackendProvider)
+}
+
 data class BackendRequest(
     val endpoint: String,
     val idToken: String,

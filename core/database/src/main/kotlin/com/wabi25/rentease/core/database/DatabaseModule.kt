@@ -86,5 +86,6 @@ object DatabaseModule {
     fun provideInvoiceAssetDao(database: RentEaseDatabase): InvoiceAssetDao = database.invoiceAssetDao()
 
     @Provides
-    fun provideBackendCacheDao(database: RentEaseDatabase): BackendCacheDao = database.backendCacheDao()
+    @Singleton
+    fun provideBackendCacheDao(provider: BackendCacheDatabaseProvider): BackendCacheDao = provider
 }

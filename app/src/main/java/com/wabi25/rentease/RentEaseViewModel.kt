@@ -7,6 +7,8 @@ import com.wabi25.rentease.core.domain.auth.ObserveAuthUserUseCase
 import com.wabi25.rentease.core.domain.auth.SignOutUseCase
 import com.wabi25.rentease.core.domain.consent.PrivacyConsentRepository
 import com.wabi25.rentease.core.domain.consent.PrivacyNoticeVersion
+import com.wabi25.rentease.core.domain.backend.BackendProvider
+import com.wabi25.rentease.core.domain.backend.BackendProviderSelection
 import com.wabi25.rentease.core.model.AuthUser
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -38,21 +40,30 @@ class RentEaseViewModel @Inject constructor(
     privacyConsentRepository: PrivacyConsentRepository,
     private val signOutUseCase: SignOutUseCase,
     private val chargeDraftScheduler: ChargeDraftScheduler,
+    private val backendProviderSelection: BackendProviderSelection,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<AppAuthenticationState>(AppAuthenticationState.Loading)
     val state = mutableState.asStateFlow()
+    val backendProvider = backendProviderSelection.selectedProvider
 
     init {
         viewModelScope.launch {
             var scheduledUserId: String? = null
-            combine(observeAuthUser(), privacyConsentRepository.observeAll()) { user, consents ->
+            combine(
+                observeAuthUser(),
+                privacyConsentRepository.observeAll(),
+                backendProviderSelection.selectedProvider,
+            ) { user, consents, provider ->
                 user?.let {
+                    val demoTenant = provider == BackendProvider.DEMO && it.id == "demo-tenant"
                     AppAuthenticationState.SignedIn(
                         user = it,
-                        requiresConsent = consents[it.id]?.version != currentPrivacyNoticeVersion(),
+                        requiresConsent = !demoTenant &&
+                            consents[it.id]?.version != currentPrivacyNoticeVersion(),
                         tenantAccessPending = consents[it.id]?.accessRequestPending == true,
-                        tenantAccessGranted = consents[it.id]?.tenantAccessGranted == true,
-                        tenantPropertyId = consents[it.id]?.accessRequestPropertyId,
+                        tenantAccessGranted = demoTenant || consents[it.id]?.tenantAccessGranted == true,
+                        tenantPropertyId = if (demoTenant) "demo-property-1"
+                        else consents[it.id]?.accessRequestPropertyId,
                         accessRequestRejectionReason = consents[it.id]?.accessRequestRejectionReason,
                     )
                 } ?: AppAuthenticationState.SignedOut
@@ -73,6 +84,14 @@ class RentEaseViewModel @Inject constructor(
 
     fun signOut() {
         viewModelScope.launch {
+            signOutUseCase()
+        }
+    }
+
+    fun selectBackend(provider: BackendProvider) {
+        if (provider == backendProvider.value) return
+        viewModelScope.launch {
+            backendProviderSelection.select(provider)
             signOutUseCase()
         }
     }

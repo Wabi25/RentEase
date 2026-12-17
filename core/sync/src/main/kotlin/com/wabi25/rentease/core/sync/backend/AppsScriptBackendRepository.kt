@@ -2,6 +2,8 @@ package com.wabi25.rentease.core.sync.backend
 
 import android.content.Context
 import com.wabi25.rentease.core.domain.backend.BackendConfigurationException
+import com.wabi25.rentease.core.domain.backend.BackendProvider
+import com.wabi25.rentease.core.domain.backend.BackendProviderSelection
 import com.wabi25.rentease.core.domain.backend.BackendRepository
 import com.wabi25.rentease.core.domain.backend.BackendRequest
 import com.wabi25.rentease.core.domain.backend.BackendResponse
@@ -9,8 +11,8 @@ import com.wabi25.rentease.core.domain.consent.ConsentRequiredException
 import com.wabi25.rentease.core.domain.consent.PrivacyConsent
 import com.wabi25.rentease.core.domain.consent.PrivacyConsentRepository
 import com.wabi25.rentease.core.domain.consent.PrivacyNoticeVersion
-import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
@@ -146,8 +148,20 @@ class AppsScriptBackendRepository @Inject constructor(
 
 @Module
 @InstallIn(SingletonComponent::class)
-abstract class BackendRepositoryModule {
-    @Binds
+object BackendRepositoryModule {
+    @Provides
     @Singleton
-    abstract fun bindBackendRepository(repository: AppsScriptBackendRepository): BackendRepository
+    fun provideBackendRepository(
+        selection: BackendProviderSelection,
+        sheets: AppsScriptBackendRepository,
+        supabase: SupabaseBackendRepository,
+        demo: DemoBackendRepository,
+    ): BackendRepository = object : BackendRepository {
+        override suspend fun execute(request: BackendRequest): BackendResponse =
+            when (selection.selectedProvider.value) {
+                BackendProvider.SHEETS -> sheets.execute(request)
+                BackendProvider.SUPABASE -> supabase.execute(request)
+                BackendProvider.DEMO -> demo.execute(request)
+            }
+    }
 }

@@ -2,12 +2,25 @@ package com.wabi25.rentease
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
@@ -26,6 +39,7 @@ import com.wabi25.rentease.feature.property.PropertyAccessRoute
 import com.wabi25.rentease.feature.tenant.TenantRoute
 import com.wabi25.rentease.feature.tenant.TenantPortalRoute
 import com.wabi25.rentease.feature.payments.PaymentsRoute
+import com.wabi25.rentease.core.domain.backend.BackendProvider
 
 private const val AUTH_ROUTE = "auth"
 private const val CONSENT_ROUTE = "privacy-consent"
@@ -41,7 +55,10 @@ private const val INVOICES_ROUTE = "invoices/{userId}/{propertyId}/{tenancyId}"
 fun RentEaseApp() {
     val viewModel: RentEaseViewModel = hiltViewModel()
     val authState by viewModel.state.collectAsStateWithLifecycle()
+    val backendProvider by viewModel.backendProvider.collectAsStateWithLifecycle()
     val navController = rememberNavController()
+    var developerSettingsVisible by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(authState) {
         when (val state = authState) {
@@ -71,18 +88,26 @@ fun RentEaseApp() {
     }
 
     RentEaseTheme {
-        if (authState == AppAuthenticationState.Loading) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
-        } else {
-            NavHost(
-                navController = navController,
-                startDestination = AUTH_ROUTE,
-            ) {
+        Box(Modifier.fillMaxSize()) {
+            when {
+                developerSettingsVisible -> DeveloperSettingsScreen(
+                    selectedProvider = backendProvider,
+                    onSelectProvider = { provider ->
+                        viewModel.selectBackend(provider)
+                        developerSettingsVisible = false
+                    },
+                    onBack = { developerSettingsVisible = false },
+                )
+                authState == AppAuthenticationState.Loading -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+                else -> NavHost(
+                    navController = navController,
+                    startDestination = AUTH_ROUTE,
+                ) {
                 composable(AUTH_ROUTE) {
                     AuthRoute()
                 }
@@ -204,6 +229,56 @@ fun RentEaseApp() {
                     PaymentsRoute(onBack = { navController.popBackStack() })
                 }
             }
+            }
+                if (BuildConfig.DEBUG && !developerSettingsVisible) {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} · DEBUG · ${backendProvider.name}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .clickable {
+                                versionTapCount += 1
+                                if (versionTapCount >= 7) {
+                                    versionTapCount = 0
+                                    developerSettingsVisible = true
+                                }
+                            }
+                            .padding(12.dp),
+                    )
+                }
+            }
+        }
+    }
+
+@Composable
+private fun DeveloperSettingsScreen(
+    selectedProvider: BackendProvider,
+    onSelectProvider: (BackendProvider) -> Unit,
+    onBack: () -> Unit,
+) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier.padding(24.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Developer settings", style = MaterialTheme.typography.headlineSmall)
+            Text("Changing backend signs you out. Data is never copied between backends.")
+            BackendProvider.entries.forEach { provider ->
+                androidx.compose.foundation.layout.Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectProvider(provider) },
+                ) {
+                    RadioButton(
+                        selected = selectedProvider == provider,
+                        onClick = { onSelectProvider(provider) },
+                    )
+                    Text(provider.name)
+                }
+            }
+            TextButton(onClick = onBack) { Text("Back") }
         }
     }
 }

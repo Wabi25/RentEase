@@ -3,6 +3,7 @@ package com.wabi25.rentease.core.sync.auth
 import android.content.Context
 import android.util.Base64
 import com.wabi25.rentease.core.domain.auth.AuthIdentityException
+import com.wabi25.rentease.core.domain.auth.AuthAccountScope
 import com.wabi25.rentease.core.domain.auth.AuthRepository
 import com.wabi25.rentease.core.model.AuthUser
 import dagger.Binds
@@ -20,7 +21,7 @@ import org.json.JSONObject
 @Singleton
 class LocalGoogleAuthRepository @Inject constructor(
     @param:ApplicationContext private val context: Context,
-) : AuthRepository {
+) : AuthRepository, AuthAccountScope {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val userState = MutableStateFlow(readSavedUser())
 
@@ -36,8 +37,28 @@ class LocalGoogleAuthRepository @Inject constructor(
 
     override fun observeUser(): Flow<AuthUser?> = userState.asStateFlow()
 
+    override fun currentAccountId(): String? = preferences.getString(KEY_USER_ID, null)
+
     override suspend fun signInWithGoogleIdToken(idToken: String): AuthUser {
         require(idToken.isNotBlank()) { "Google returned an empty identity token." }
+        if (idToken == DEMO_SIGN_IN_TOKEN) {
+            return saveUser(
+                AuthUser(
+                    id = DEMO_USER_ID,
+                    displayName = "Demo Owner",
+                    email = "owner@demo.rentease",
+                ),
+            )
+        }
+        if (idToken == DEMO_TENANT_SIGN_IN_TOKEN) {
+            return saveUser(
+                AuthUser(
+                    id = DEMO_TENANT_USER_ID,
+                    displayName = "Demo Tenant",
+                    email = "tenant@example.test",
+                ),
+            )
+        }
         val claims = parseClaims(idToken)
         val subject = claims.optString("sub").takeIf(String::isNotBlank)
             ?: throw AuthIdentityException("Google ID token is missing its subject.")
@@ -48,6 +69,10 @@ class LocalGoogleAuthRepository @Inject constructor(
             displayName = claims.optString("name").takeIf(String::isNotBlank),
             email = email,
         )
+        return saveUser(user)
+    }
+
+    private fun saveUser(user: AuthUser): AuthUser {
         preferences.edit()
             .putString(KEY_USER_ID, user.id)
             .putString(KEY_DISPLAY_NAME, user.displayName)
@@ -91,6 +116,10 @@ class LocalGoogleAuthRepository @Inject constructor(
         const val KEY_USER_ID = "user_id"
         const val KEY_DISPLAY_NAME = "display_name"
         const val KEY_EMAIL = "email"
+        const val DEMO_SIGN_IN_TOKEN = "RENTEASE_DEMO_SIGN_IN"
+        const val DEMO_TENANT_SIGN_IN_TOKEN = "RENTEASE_DEMO_TENANT_SIGN_IN"
+        const val DEMO_USER_ID = "demo-owner"
+        const val DEMO_TENANT_USER_ID = "demo-tenant"
     }
 }
 
@@ -100,4 +129,8 @@ abstract class LocalGoogleAuthModule {
     @Binds
     @Singleton
     abstract fun bindAuthRepository(repository: LocalGoogleAuthRepository): AuthRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAuthAccountScope(repository: LocalGoogleAuthRepository): AuthAccountScope
 }

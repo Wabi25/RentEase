@@ -1,8 +1,9 @@
 # RentEase
 
-RentEase is a modular Android rental-management app. Room is the offline source
-of truth. The backend is a Google Apps Script Web App that owns all access to
-Google Sheets and Drive; the Android app never calls either service directly.
+RentEase is a modular Android rental-management app. It supports one active
+backend per session: local seeded DEMO, Google Apps Script with Sheets/Drive, or
+Supabase Auth/Postgres/Storage. Backend selection never dual-writes or migrates
+data automatically.
 
 ## Modules
 
@@ -14,38 +15,40 @@ Google Sheets and Drive; the Android app never calls either service directly.
 - `core:database`: Room persistence and migrations
 - `core:domain`: repository contracts and use cases
 - `core:data`: Room-backed repositories and outbox creation
-- `core:sync`: HTTPS Apps Script client, Google ID-token retrieval and WorkManager
+- `core:sync`: backend selection, Apps Script/Supabase clients, Google ID-token
+  retrieval and WorkManager
 - `backend/apps-script`: Apps Script API, Registry mapping, token verification,
   default-deny role gate and Node-based seeded development harness
 
-Property, membership and invitation management use the Apps Script API. Android
-keeps property, unit, tenant, tenancy and billing changes in Room and
-synchronizes supported records through the WorkManager outbox. Tenant/billing
-writes are limited to owners and admins; viewers can read the property
-snapshot. The generic `syncOutbox` route is intentionally unavailable. The app
-requires acceptance of the current privacy notice before normal API use.
-Consent alone does not grant property access; an owner can accept consent and
-then create the first property. Tenant acceptance remains recorded atomically
-with the tenant's `requestAccess` request; tenant access and proof endpoints
-remain out of scope.
+The default provider is DEMO. Debug builds display a provider badge; tap the
+app version seven times to open Developer settings. Changing providers signs
+the current account out. Room cache databases are scoped by backend and account.
+Sheets and Supabase requests use backend authorization; DEMO is local seeded
+data and needs no cloud configuration. See `docs/DECISIONS.md` for current
+behavior and known deferrals. In particular, tenant invoice access and static
+payment QR display are not yet connected to the tenant portal.
 
 ## Build and tests
 
 Use JDK 17 or newer and an Android SDK with API 36 installed. Copy
 `local.properties.example` to the root `local.properties` (preserving any
-existing `sdk.dir`) and configure the public Google Web OAuth client ID and
-deployed Apps Script Web App URL:
+existing `sdk.dir`). DEMO works without cloud config. For real backends, enter
+the relevant public configuration:
 
 ```properties
 googleWebClientId=YOUR_WEB_OAUTH_CLIENT_ID
 appsScriptApiUrl=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
+supabaseUrl=https://YOUR_PROJECT_ID.supabase.co
+supabaseAnonKey=YOUR_SUPABASE_ANON_KEY
+backendProvider=DEMO
 privacyNoticeVersion=1
 ```
 
 The app also reads these Gradle properties from
 `%USERPROFILE%\.gradle\gradle.properties`. Actual `local.properties` files are
 ignored by Git. See [`backend/apps-script/DEPLOY.md`](backend/apps-script/DEPLOY.md)
-for the complete Apps Script deployment and sign-in setup.
+for Apps Script deployment, and `docs/LIVE_BACKEND_SETUP.md` for backend and
+OAuth setup. Never put a Supabase service-role key in the app.
 Set `ANDROID_HOME` to the SDK location if needed:
 
 ```powershell
@@ -63,9 +66,9 @@ npm test
 ```
 
 Run Android instrumentation tests with `.\gradlew.bat connectedDebugAndroidTest`
-when a device or emulator is available. The Android app can be built without
-backend configuration, but Google sign-in and API requests require the two
-Gradle properties above.
+when a device or emulator is available. The debug APK is written to
+`app\build\outputs\apk\debug\app-debug.apk`. The CI workflow uploads this APK as
+the `rentease-stage5-debug-apk` artifact.
 
 ## Apps Script deployment
 
@@ -77,20 +80,12 @@ Deploy as **Execute as: me** and **Who has access: Anyone**; requests are
 verified and role-gated by the API. No Firebase configuration, OAuth secrets,
 or production signing credentials belong in the repository.
 
-The API exposes public health, versioned consent acceptance, tenant
-`requestAccess`, property create/list/update/archive/restore, member listing and
-role/removal operations, invitation create/list/revoke/accept operations,
-tenant-billing sync, and invoice settings/assets/draft/issue/void endpoints.
-Owners/admins can write; viewers can read; tenant invoice access is denied.
-property spreadsheets migrate sequentially to schema v4; existing columns are
-preserved and new columns are appended only when the legacy header is a valid
-prefix of the target schema.
-The tenant consent record and access request are written under the same Apps
-Script lock. Property and member writes are idempotent and role-gated; invitation
-codes are email-bound, single-use, expire after seven days, and are stored only
-as hashes. `uploadProof` and `listMyProofs` remain unavailable until a later
-stage. Tenant access requests remain pending until a property manager approves
-them; tenant-access approval and proof features are not part of this stage.
+The Apps Script service retains its existing access and invoice endpoints and
+includes tenant proof/payment endpoints. Supabase changes and authorization are
+defined in `supabase/migrations`; inspect and test locally before applying to a
+hosted project. The Android app's debug build can be tested locally with DEMO
+before configuring either service. See `docs/TESTING_GUIDE.md` for the
+walkthrough and verification boundaries.
 
 The Android consent screen includes a short disclosure summary. Review and
 replace that copy with the approved privacy notice before production release,

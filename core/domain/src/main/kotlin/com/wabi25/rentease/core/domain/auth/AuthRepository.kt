@@ -13,6 +13,10 @@ interface AuthRepository {
     suspend fun signOut()
 }
 
+interface AuthAccountScope {
+    fun currentAccountId(): String?
+}
+
 class GoogleSignInConfigurationException :
     IllegalStateException("Set GOOGLE_WEB_CLIENT_ID to enable Google sign-in.")
 

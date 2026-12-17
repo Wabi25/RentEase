@@ -1,0 +1,14 @@
+project_id = "rentease"
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[functions.push]
+verify_jwt = true
+
+[functions.daily-jobs]
+verify_jwt = false
+
+[functions.keep-alive]
+verify_jwt = false

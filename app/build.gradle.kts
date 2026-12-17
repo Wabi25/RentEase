@@ -18,6 +18,8 @@ val localProperties = Properties().apply {
 fun appConfigValue(name: String): String =
     providers.gradleProperty(name).orElse(localProperties.getProperty(name) ?: "").get()
 
+val defaultBackendProvider = appConfigValue("backendProvider").ifBlank { "DEMO" }
+
 android {
     namespace = "com.wabi25.rentease"
     compileSdk = 36
@@ -38,6 +40,21 @@ android {
             "string",
             "apps_script_api_url",
             appConfigValue("appsScriptApiUrl"),
+        )
+        resValue(
+            "string",
+            "supabase_url",
+            appConfigValue("supabaseUrl"),
+        )
+        resValue(
+            "string",
+            "supabase_anon_key",
+            appConfigValue("supabaseAnonKey"),
+        )
+        resValue(
+            "string",
+            "backend_provider_default",
+            defaultBackendProvider,
         )
         resValue(
             "string",
@@ -73,6 +90,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -80,6 +98,7 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:domain"))
+    implementation(project(":core:sync"))
     implementation(project(":feature:auth"))
     implementation(project(":feature:home"))
     implementation(project(":feature:property"))

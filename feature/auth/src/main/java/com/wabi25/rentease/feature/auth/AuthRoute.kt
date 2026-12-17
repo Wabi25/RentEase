@@ -16,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -40,6 +41,7 @@ fun AuthRoute(
             onSignIn = {
                 if (activity != null) viewModel.signIn(activity)
             },
+            onDemoTenant = viewModel::signInAsDemoTenant,
         )
     }
 }
@@ -49,6 +51,7 @@ fun AuthScreen(
     state: AuthUiState,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
+    onDemoTenant: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -78,7 +81,12 @@ fun AuthScreen(
                     strokeWidth = 2.dp,
                 )
             } else {
-                Text("Continue with Google")
+                Text(if (state.isDemoMode) "Continue as demo owner" else "Continue with Google")
+            }
+        }
+        if (state.isDemoMode) {
+            TextButton(onClick = onDemoTenant, enabled = !state.isSigningIn) {
+                Text("Continue as demo tenant")
             }
         }
         if (!state.isConfigured) {
