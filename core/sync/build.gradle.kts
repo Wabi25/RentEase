@@ -40,4 +40,7 @@ dependencies {
     implementation(libs.googleid)
     ksp(libs.androidx.hilt.compiler)
     ksp(libs.hilt.compiler)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }

@@ -38,10 +38,10 @@ Configure a backend using `docs/LIVE_BACKEND_SETUP.md`, then select it from Deve
 4. As tenant, verify the pending/approved/declined state. After approval, open **Dues** and **Pay**, choose one or more charges, submit a partial or full proof, and verify the confirmation message says approval is required.
 5. As owner/manager, inspect the proof, check the amount-mismatch and duplicate indicators, open the attachment, then approve or decline with a reason. Verify approval creates one payment and a receipt; verify decline lets the tenant submit a replacement proof.
 6. Record a manual cash payment, inspect its allocations/receipt, and test void/audit behavior where the UI exposes it. Check the in-app notification list and local approve/decline notifications.
-7. The existing invoice workflow is available to property staff. Tenant-facing invoice-list/PDF access is not yet wired in this Stage 5 build; record it as a known gap rather than assuming it passed.
+7. As owner/manager, open **Tenant payment details**, set a static QR payload and instructions, and save. As tenant, open **Pay**, confirm the QR/instructions and copyable amount/reference text, then verify the app still says the landlord must approve proof before payment is confirmed.
+8. As tenant, open **History**, inspect an issued invoice and use **View / share invoice PDF**. Verify the PDF content and share target on-device. On Supabase, invoice list fields currently use a reduced schema and do not yet include invoice line details.
 
-The tenant portal does not yet expose configured payment QR details. Do not treat a proof reference or uploaded file as a confirmed payment.
-Manual payment voiding, full pending/approved/declined filters, and Android local-notification delivery also remain unverified/incomplete.
+Do not treat a proof reference or uploaded file as a confirmed payment. Manual payment voiding, complete pending/approved/declined filters, and Android local-notification delivery remain unverified/incomplete.
 
 Cloud and device checks above are manual. Do not use real financial or tenant information. Never enable billing or add a payment method for testing.
 

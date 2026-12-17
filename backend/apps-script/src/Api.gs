@@ -91,6 +91,12 @@ RentEase.Api = (function () {
       if (endpoint === "listMyProofs") {
         return success(RentEase.Payments.listMyProofs(mapping, actor, payload));
       }
+      if (endpoint === "getTenantPaymentInfo") {
+        return success(RentEase.Invoices.getTenantPaymentInfo(mapping));
+      }
+      if (endpoint === "listMyInvoices") {
+        return success(RentEase.Invoices.listTenantRecords(mapping, actor.email));
+      }
       if (endpoint === "getProofAsset") {
         return success(RentEase.Payments.getProofAsset(mapping, payload));
       }
@@ -115,6 +121,7 @@ RentEase.Api = (function () {
       if ([
         "saveInvoiceDraft",
         "saveInvoiceSettings",
+        "saveTenantPaymentInfo",
         "saveInvoiceAsset",
         "issueInvoice",
         "voidInvoice"
@@ -416,6 +423,9 @@ RentEase.Api = (function () {
         }
         if (endpoint === "saveInvoiceSettings") {
           return RentEase.Invoices.saveSettings(mapping, actor, payload.settings);
+        }
+        if (endpoint === "saveTenantPaymentInfo") {
+          return RentEase.Invoices.saveTenantPaymentInfo(mapping, actor, payload);
         }
         if (endpoint === "saveInvoiceAsset") {
           return RentEase.Invoices.saveAsset(mapping, actor, payload);

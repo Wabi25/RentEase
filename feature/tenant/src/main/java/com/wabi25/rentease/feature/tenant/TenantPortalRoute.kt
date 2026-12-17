@@ -1,8 +1,14 @@
 package com.wabi25.rentease.feature.tenant
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.Image
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,16 +44,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wabi25.rentease.core.designsystem.theme.RentEaseTheme
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.WriterException
+import com.google.zxing.qrcode.QRCodeWriter
 
 private enum class TenantPortalTab(val label: String) {
     HOME("Home"),
@@ -153,7 +166,38 @@ fun TenantPortalRoute(
                     TenantPortalTab.PAY -> {
                         Text("Pay", style = MaterialTheme.typography.titleLarge)
                         Text("Select the dues covered, then submit proof. Payment is confirmed after your landlord approves your proof.")
-                        Text("Static payment QR details are not yet available in the tenant portal.")
+                        val paymentInfo = state.paymentInfo
+                        paymentInfo.instructions.takeIf(String::isNotBlank)?.let { Text(it) }
+                        val qrBitmap = remember(paymentInfo.qrText) { paymentInfo.qrText.toQrBitmap() }
+                        qrBitmap?.let {
+                            Image(
+                                bitmap = it.asImageBitmap(),
+                                contentDescription = "Static property payment QR code",
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            )
+                        }
+                        if (paymentInfo.qrText.isBlank()) {
+                            Text("The property has not configured a payment QR code.")
+                        } else if (qrBitmap == null) {
+                            Text("The configured QR payload could not be displayed.", color = MaterialTheme.colorScheme.error)
+                        }
+                        if (state.amountMinor.isNotBlank() || state.reference.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    val copied = buildString {
+                                        if (state.amountMinor.isNotBlank()) {
+                                            append("Amount (${paymentInfo.currencyCode} minor units): ${state.amountMinor}")
+                                        }
+                                        if (state.reference.isNotBlank()) {
+                                            if (isNotEmpty()) append('\n')
+                                            append("Reference: ${state.reference}")
+                                        }
+                                    }
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Payment amount and reference", copied))
+                                },
+                            ) { Text("Copy amount and reference") }
+                        }
                         state.dueOptions.forEach { due ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(
@@ -245,6 +289,43 @@ fun TenantPortalRoute(
                                     }
                                 }
                             }
+                            Text("Invoices", style = MaterialTheme.typography.titleMedium)
+                            if (state.invoices.isEmpty()) Text("No issued invoices are available.")
+                            state.invoices.forEach { invoice ->
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${invoice.invoiceNumber} · ${invoice.status}")
+                                    Text("Issued ${invoice.issueDate} · due ${invoice.dueDate}")
+                                    Text("${invoice.currencyCode} ${formatInvoiceAmount(invoice.totalAmountMinor)}")
+                                    invoice.lines.forEach { line ->
+                                        Text("${line.description}: ${invoice.currencyCode} ${formatInvoiceAmount(line.amountMinor)}")
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            try {
+                                                val file = createTenantInvoicePdf(context, invoice)
+                                                val uri = FileProvider.getUriForFile(
+                                                    context,
+                                                    "${context.packageName}.files",
+                                                    file,
+                                                )
+                                                val share = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "application/pdf"
+                                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                                    clipData = ClipData.newUri(
+                                                        context.contentResolver,
+                                                        "Tenant invoice",
+                                                        uri,
+                                                    )
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(Intent.createChooser(share, "View or share invoice PDF"))
+                                            } catch (exception: Exception) {
+                                                viewModel.showError(exception.message ?: "Invoice PDF could not be opened.")
+                                            }
+                                        },
+                                    ) { Text("View / share invoice PDF") }
+                                }
+                            }
                         }
                     }
                     TenantPortalTab.ACCOUNT -> {
@@ -260,6 +341,101 @@ fun TenantPortalRoute(
                 Spacer(Modifier.heightIn(min = 8.dp))
             }
         }
+    }
+}
+
+private fun createTenantInvoicePdf(context: Context, invoice: TenantInvoice): File {
+    val directory = File(context.cacheDir, "invoice-pdfs")
+    check(directory.isDirectory || directory.mkdirs()) { "Invoice PDF cache could not be created." }
+    val safeName = invoice.invoiceNumber.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+    val output = File.createTempFile("tenant-$safeName-", ".pdf", directory)
+    val document = PdfDocument()
+    val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK
+        textSize = 12f
+    }
+    val titlePaint = Paint(bodyPaint).apply {
+        textSize = 20f
+        typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+    }
+    try {
+        var pageNumber = 0
+        var page: PdfDocument.Page? = null
+        var canvas: Canvas? = null
+        var y = 0f
+        fun startPage() {
+            pageNumber++
+            page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+            canvas = page?.canvas
+            y = 54f
+            canvas?.drawText("RentEase invoice", 44f, y, titlePaint)
+            y += 30f
+            canvas?.drawText("Invoice: ${invoice.invoiceNumber}", 44f, y, bodyPaint)
+            y += 18f
+            canvas?.drawText("Status: ${invoice.status}", 44f, y, bodyPaint)
+            y += 18f
+            canvas?.drawText("Issued: ${invoice.issueDate}    Due: ${invoice.dueDate}", 44f, y, bodyPaint)
+            y += 28f
+        }
+        fun finishPage() {
+            page?.let(document::finishPage)
+            page = null
+            canvas = null
+        }
+        startPage()
+        val lines = invoice.lines.ifEmpty {
+            listOf(TenantInvoiceLine("Invoice total", invoice.totalAmountMinor))
+        }
+        lines.forEach { line ->
+            if (y > 760f) {
+                finishPage()
+                startPage()
+            }
+            val description = line.description.ifBlank { "Invoice item" }.take(90)
+            canvas?.drawText(description, 44f, y, bodyPaint)
+            canvas?.drawText(
+                "${invoice.currencyCode} ${formatInvoiceAmount(line.amountMinor)}",
+                350f,
+                y,
+                bodyPaint,
+            )
+            y += 22f
+        }
+        y += 12f
+        canvas?.drawText(
+            "Total due: ${invoice.currencyCode} ${formatInvoiceAmount(invoice.totalAmountMinor)}",
+            44f,
+            y,
+            titlePaint,
+        )
+        finishPage()
+        output.outputStream().use(document::writeTo)
+        return output
+    } finally {
+        document.close()
+    }
+}
+
+private fun formatInvoiceAmount(amountMinor: Long): String =
+    "%.2f".format(java.util.Locale.US, amountMinor / 100.0)
+
+private fun String.toQrBitmap(): Bitmap? {
+    if (isBlank()) return null
+    return try {
+        val matrix = QRCodeWriter().encode(this, BarcodeFormat.QR_CODE, 480, 480)
+        Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.ARGB_8888).also { bitmap ->
+            for (x in 0 until matrix.width) {
+                for (y in 0 until matrix.height) {
+                    bitmap.setPixel(
+                        x,
+                        y,
+                        if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE,
+                    )
+                }
+            }
+        }
+    } catch (exception: WriterException) {
+        null
     }
 }
 

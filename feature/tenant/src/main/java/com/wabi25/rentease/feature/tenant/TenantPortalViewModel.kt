@@ -40,10 +40,34 @@ data class ProofSubmission(
     val chargeIds: List<String>,
 )
 
+data class TenantPaymentInfo(
+    val qrText: String = "",
+    val instructions: String = "",
+    val currencyCode: String = "PHP",
+)
+
+data class TenantInvoiceLine(
+    val description: String,
+    val amountMinor: Long,
+)
+
+data class TenantInvoice(
+    val id: String,
+    val invoiceNumber: String,
+    val status: String,
+    val issueDate: String,
+    val dueDate: String,
+    val totalAmountMinor: Long,
+    val currencyCode: String,
+    val lines: List<TenantInvoiceLine>,
+)
+
 data class TenantPortalUiState(
     val proofs: List<ProofSubmission> = emptyList(),
     val dueOptions: List<ProofDueOption> = emptyList(),
     val notifications: List<String> = emptyList(),
+    val paymentInfo: TenantPaymentInfo = TenantPaymentInfo(),
+    val invoices: List<TenantInvoice> = emptyList(),
     val selectedChargeIds: Set<String> = emptySet(),
     val amountMinor: String = "",
     val paidAt: String = "",
@@ -104,6 +128,63 @@ class TenantPortalViewModel @Inject constructor(
                     error("Submissions could not be refreshed (${response.errorCode ?: response.httpStatus}).")
                 }
                 val data = JSONObject(response.responseJson).getJSONObject("data")
+                val paymentResponse = backendRepository.execute(
+                    BackendRequest(
+                        endpoint = "getTenantPaymentInfo",
+                        idToken = token,
+                        actorId = userId,
+                        propertyId = propertyId,
+                    ),
+                )
+                if (!paymentResponse.ok) {
+                    error("Property payment details could not be loaded (${paymentResponse.errorCode ?: paymentResponse.httpStatus}).")
+                }
+                val paymentInfoJson = JSONObject(paymentResponse.responseJson)
+                    .getJSONObject("data")
+                    .optJSONObject("paymentInfo") ?: JSONObject()
+                val paymentInfo = TenantPaymentInfo(
+                    qrText = paymentInfoJson.optString("qrText"),
+                    instructions = paymentInfoJson.optString("instructions"),
+                    currencyCode = paymentInfoJson.optString("currencyCode", "PHP"),
+                )
+                val invoiceResponse = backendRepository.execute(
+                    BackendRequest(
+                        endpoint = "listMyInvoices",
+                        idToken = token,
+                        actorId = userId,
+                        propertyId = propertyId,
+                    ),
+                )
+                if (!invoiceResponse.ok) {
+                    error("Tenant invoices could not be loaded (${invoiceResponse.errorCode ?: invoiceResponse.httpStatus}).")
+                }
+                val invoiceData = JSONObject(invoiceResponse.responseJson).getJSONObject("data")
+                val invoiceRecords = invoiceData.optJSONObject("records") ?: JSONObject()
+                val linesByInvoice = invoiceRecords.optJSONArray("invoiceLines").toJsonObjects()
+                    .groupBy { it.optString("invoiceId") }
+                val currencyCode = invoiceData.optJSONObject("settings")
+                    ?.optString("currencyCode")
+                    ?.takeIf(String::isNotBlank) ?: paymentInfo.currencyCode
+                val invoices = invoiceRecords.optJSONArray("invoices").toJsonObjects()
+                    .filter { it.optString("status").uppercase() in setOf("ISSUED", "PAID", "VOID") }
+                    .map { invoice ->
+                        val invoiceId = invoice.optString("id")
+                        TenantInvoice(
+                            id = invoiceId,
+                            invoiceNumber = invoice.optString("invoiceNumber").ifBlank { invoiceId },
+                            status = invoice.optString("status").uppercase(),
+                            issueDate = invoice.optString("issueDate"),
+                            dueDate = invoice.optString("dueDate"),
+                            totalAmountMinor = invoice.optLong("totalAmountMinor"),
+                            currencyCode = currencyCode,
+                            lines = linesByInvoice[invoiceId].orEmpty().map { line ->
+                                TenantInvoiceLine(
+                                    description = line.optString("description"),
+                                    amountMinor = line.optLong("amountMinor"),
+                                )
+                            },
+                        )
+                    }
                 cacheDao.upsertAll(
                     listOf(
                         BackendCacheEntity(
@@ -116,7 +197,13 @@ class TenantPortalViewModel @Inject constructor(
                     ),
                 )
                 applySnapshot(data.toString())
-                mutableState.value = state.value.copy(isLoading = false, isRefreshing = false, errorMessage = null)
+                mutableState.value = state.value.copy(
+                    isLoading = false,
+                    isRefreshing = false,
+                    errorMessage = null,
+                    paymentInfo = paymentInfo,
+                    invoices = invoices,
+                )
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {

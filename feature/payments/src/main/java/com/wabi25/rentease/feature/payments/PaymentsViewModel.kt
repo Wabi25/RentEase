@@ -70,6 +70,7 @@ data class PaymentsUiState(
     val proofs: List<ProofReviewItem> = emptyList(),
     val payments: List<PaymentRecord> = emptyList(),
     val notifications: List<JSONObject> = emptyList(),
+    val paymentInfo: PropertyPaymentInfo = PropertyPaymentInfo(),
     val canWrite: Boolean = false,
     val fields: Map<String, String> = emptyMap(),
     val selectedAsset: ProofAsset? = null,
@@ -78,6 +79,12 @@ data class PaymentsUiState(
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     val message: String? = null,
+)
+
+data class PropertyPaymentInfo(
+    val qrText: String = "",
+    val instructions: String = "",
+    val currencyCode: String = "PHP",
 )
 
 @HiltViewModel
@@ -123,9 +130,18 @@ class PaymentsViewModel @Inject constructor(
                 val accessResponse = call("listAccessRequests")
                 val paymentResponse = call("listPaymentRecords")
                 val notificationResponse = call("listNotifications")
+                val paymentInfoResponse = call("getTenantPaymentInfo")
                 val accessData = JSONObject(accessResponse).getJSONObject("data")
                 val paymentData = JSONObject(paymentResponse).getJSONObject("data")
                 val notificationData = JSONObject(notificationResponse).getJSONObject("data")
+                val paymentInfoData = JSONObject(paymentInfoResponse)
+                    .getJSONObject("data")
+                    .optJSONObject("paymentInfo") ?: JSONObject()
+                val paymentInfo = PropertyPaymentInfo(
+                    qrText = paymentInfoData.optString("qrText"),
+                    instructions = paymentInfoData.optString("instructions"),
+                    currencyCode = paymentInfoData.optString("currencyCode", "PHP"),
+                )
                 val requests = accessData.optJSONArray("records").objects().map { row ->
                     AccessReviewItem(
                         id = row.optString("id"),
@@ -182,6 +198,11 @@ class PaymentsViewModel @Inject constructor(
                     proofs = proofs,
                     payments = payments,
                     notifications = notificationData.optJSONArray("notifications").objects(),
+                    paymentInfo = paymentInfo,
+                    fields = state.value.fields + mapOf(
+                        "paymentQrText" to paymentInfo.qrText,
+                        "paymentInstructions" to paymentInfo.instructions,
+                    ).filterKeys { it !in state.value.fields },
                     canWrite = role == "owner" || role == "admin",
                     isLoading = false,
                     isRefreshing = false,
@@ -290,6 +311,16 @@ class PaymentsViewModel @Inject constructor(
 
     fun markNotificationRead(notificationId: String) {
         mutate("markNotificationRead", JSONObject().put("notificationId", notificationId))
+    }
+
+    fun savePaymentInfo() {
+        val values = state.value.fields
+        mutate(
+            "saveTenantPaymentInfo",
+            JSONObject()
+                .put("qrText", values["paymentQrText"].orEmpty())
+                .put("instructions", values["paymentInstructions"].orEmpty()),
+        )
     }
 
     fun loadProofAsset(proofFileId: String) {

@@ -269,6 +269,62 @@ RentEase.Invoices = (function () {
     };
   }
 
+  function getTenantPaymentInfo(mapping) {
+    var settings = getSettings(mapping);
+    return {
+      paymentInfo: {
+        qrText: settings.qrText,
+        instructions: settings.paymentInstructions,
+        currencyCode: settings.currencyCode
+      }
+    };
+  }
+
+  function saveTenantPaymentInfo(mapping, actor, payload) {
+    var settings = getSettings(mapping);
+    settings.qrText = limitedText(payload.qrText, "QR text", 1024);
+    settings.paymentInstructions = limitedText(payload.instructions, "payment instructions", 1200);
+    settings = normalizeSettings(mapping, settings, true);
+    writeSetting(mapping, SETTINGS_KEY, JSON.stringify(settings), actor.email);
+    return {
+      paymentInfo: {
+        qrText: settings.qrText,
+        instructions: settings.paymentInstructions,
+        currencyCode: settings.currencyCode
+      }
+    };
+  }
+
+  function listTenantRecords(mapping, email) {
+    var approvedRequests = readRows(getSheet(mapping, "AccessRequests")).filter(function (row) {
+      return String(row.status || "").toUpperCase() === "APPROVED" &&
+        RentEase.Registry.normalizeEmail(row.email) === RentEase.Registry.normalizeEmail(email) &&
+        String(row.deleted).toLowerCase() !== "true";
+    });
+    var tenantIds = {};
+    approvedRequests.forEach(function (row) {
+      if (row.tenantId) tenantIds[String(row.tenantId)] = true;
+    });
+    var result = listRecords(mapping, {});
+    var invoices = result.records.invoices.filter(function (invoice) {
+      return invoice.status === "ISSUED" &&
+        String(invoice.deleted).toLowerCase() !== "true" &&
+        tenantIds[String(invoice.tenantId)];
+    });
+    var invoiceIds = {};
+    invoices.forEach(function (invoice) { invoiceIds[String(invoice.id)] = true; });
+    return {
+      records: {
+        invoices: invoices,
+        invoiceLines: result.records.invoiceLines.filter(function (line) {
+          return invoiceIds[String(line.invoiceId)] &&
+            String(line.deleted).toLowerCase() !== "true";
+        })
+      },
+      settings: result.settings
+    };
+  }
+
   function normalizeDraft(mapping, invoice, lines) {
     if (String(invoice.propertyId || "") !== mapping.propertyId) {
       throw apiError("PROPERTY_MISMATCH", "Invoice belongs to another property.", 403);
@@ -735,6 +791,9 @@ RentEase.Invoices = (function () {
     saveDraft: saveDraft,
     issue: issue,
     voidInvoice: voidInvoice,
-    listRecords: listRecords
+    listRecords: listRecords,
+    getTenantPaymentInfo: getTenantPaymentInfo,
+    saveTenantPaymentInfo: saveTenantPaymentInfo,
+    listTenantRecords: listTenantRecords
   };
 })();

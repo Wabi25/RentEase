@@ -28,6 +28,21 @@ class DemoBackendRepository @Inject constructor() : BackendRepository {
             .put("attachments", JSONArray()),
     )
     private val payments = mutableListOf<JSONObject>()
+    private val invoices = mutableListOf(
+        JSONObject()
+            .put("id", "demo-invoice-1")
+            .put("propertyId", "demo-property-1")
+            .put("tenancyId", "demo-lease-1")
+            .put("tenantId", "demo-tenant-1")
+            .put("invoiceNumber", "DEMO-INV-001")
+            .put("status", "ISSUED")
+            .put("issueDate", "2026-12-01")
+            .put("dueDate", "2026-12-05")
+            .put("coveredStartDate", "2026-12-01")
+            .put("coveredEndDate", "2026-12-31")
+            .put("totalAmountMinor", 1250000)
+            .put("settingsJson", "{}"),
+    )
     private val notifications = mutableListOf(
         JSONObject()
             .put("id", "demo-notification-1")
@@ -35,6 +50,10 @@ class DemoBackendRepository @Inject constructor() : BackendRepository {
             .put("message", "Explore the seeded tenant, rent, and payment review data.")
             .put("readAtEpochMillis", ""),
     )
+    private val paymentInfo = JSONObject()
+        .put("qrText", "rentease-demo://gcash/demo-property-1")
+        .put("instructions", "DEMO only. No real payment is made.")
+        .put("currencyCode", "PHP")
     private var accessRequestStatus = "PENDING"
 
     override suspend fun execute(request: BackendRequest): BackendResponse {
@@ -128,6 +147,18 @@ class DemoBackendRepository @Inject constructor() : BackendRepository {
             .put("allocations", JSONArray())
         "listNotifications" -> JSONObject()
             .put("notifications", JSONArray().apply { notifications.forEach { put(JSONObject(it.toString())) } })
+        "getTenantPaymentInfo" -> JSONObject().put("paymentInfo", JSONObject(paymentInfo.toString()))
+        "listMyInvoices" -> JSONObject()
+            .put("records", JSONObject()
+                .put("invoices", JSONArray().apply { invoices.forEach { put(JSONObject(it.toString())) } })
+                .put("invoiceLines", JSONArray()))
+            .put("settings", JSONObject().put("currencyCode", "PHP"))
+        "saveTenantPaymentInfo" -> {
+            val payload = JSONObject(request.payloadJson)
+            paymentInfo.put("qrText", payload.optString("qrText").take(1024))
+            paymentInfo.put("instructions", payload.optString("instructions").take(1200))
+            JSONObject().put("paymentInfo", JSONObject(paymentInfo.toString()))
+        }
         "uploadProof" -> uploadProof(request)
         "approveProof" -> updateProof(request, "APPROVED")
         "rejectProof", "requestProofResubmission" -> updateProof(request, "REJECTED")

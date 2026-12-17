@@ -861,6 +861,36 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
   }).data.records.invoices.find((invoice) => invoice.id === invoiceId);
   assert.equal(paidStatus.paymentStatus, "PAID");
   assert.equal(paidStatus.outstandingAmountMinor, 0);
+
+  const savedPaymentInfo = request("saveTenantPaymentInfo", "owner@example.test", undefined, {
+    qrText: "gcash://static-property-code",
+    instructions: "Transfer to the property GCash account."
+  }, { clientRequestId: "stage5-payment-info-save" });
+  assert.equal(savedPaymentInfo.ok, true, JSON.stringify(savedPaymentInfo));
+  const tenantPaymentInfo = request("getTenantPaymentInfo", "applicant@example.test");
+  assert.equal(tenantPaymentInfo.data.paymentInfo.qrText, "gcash://static-property-code");
+  assert.equal(
+    tenantPaymentInfo.data.paymentInfo.instructions,
+    "Transfer to the property GCash account."
+  );
+  assert.equal(tenantPaymentInfo.data.paymentInfo.currencyCode, "PHP");
+  const tenantInvoices = request("listMyInvoices", "applicant@example.test");
+  assert.equal(tenantInvoices.ok, true, JSON.stringify(tenantInvoices));
+  assert.deepEqual(
+    tenantInvoices.data.records.invoices.map((invoice) => invoice.id),
+    [invoiceId]
+  );
+  assert.equal(
+    tenantInvoices.data.records.invoiceLines.every((line) => line.invoiceId === invoiceId),
+    true
+  );
+  assert.equal(
+    request("saveTenantPaymentInfo", "applicant@example.test", undefined, {
+      qrText: "gcash://unauthorized",
+      instructions: ""
+    }, { clientRequestId: "stage5-tenant-payment-info-save" }).error.code,
+    "FORBIDDEN"
+  );
 });
 
 test("late fees are assessed once and split proportionally by unpaid tenant share", () => {

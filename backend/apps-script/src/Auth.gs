@@ -4,7 +4,13 @@ RentEase.Auth = (function () {
   var TOKEN_INFO_URL = "https://oauth2.googleapis.com/tokeninfo";
   var TOKENINFO_TIMEOUT_MS = 10000;
   var RATE_LIMIT_PER_MINUTE = 60;
-  var TENANT_ENDPOINTS = ["requestAccess", "uploadProof", "listMyProofs"];
+  var TENANT_ENDPOINTS = [
+    "requestAccess",
+    "uploadProof",
+    "listMyProofs",
+    "getTenantPaymentInfo",
+    "listMyInvoices"
+  ];
   var ENDPOINT_ROLES = {
     whoami: ["owner", "admin", "viewer"],
     listMyProperties: ["owner", "admin", "viewer"],
@@ -20,6 +26,8 @@ RentEase.Auth = (function () {
     listNotifications: ["owner", "admin", "viewer"],
     markNotificationRead: ["owner", "admin", "viewer"],
     getProofAsset: ["owner", "admin"],
+    getTenantPaymentInfo: ["owner", "admin", "viewer", "tenant"],
+    listMyInvoices: ["tenant"],
     deleteProofFiles: ["owner", "admin"],
     approveProof: ["owner", "admin"],
     rejectProof: ["owner", "admin"],
@@ -39,6 +47,7 @@ RentEase.Auth = (function () {
     saveInvoiceAsset: ["owner", "admin"],
     issueInvoice: ["owner", "admin"],
     voidInvoice: ["owner", "admin"],
+    saveTenantPaymentInfo: ["owner", "admin"],
     requestAccess: ["tenant"],
     uploadProof: ["tenant"],
     listMyProofs: ["tenant"],

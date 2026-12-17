@@ -10,6 +10,16 @@ create table public.units (
     foreign key (owner_id, property_id) references public.properties (owner_id, id) on delete restrict
 );
 
+create table public.tenant_payment_details (
+    owner_id uuid not null references auth.users (id) on delete restrict,
+    property_id uuid not null,
+    qr_text text not null default '' check (length(qr_text) <= 1024),
+    instructions text not null default '' check (length(instructions) <= 1200),
+    updated_at timestamptz not null default now(),
+    primary key (owner_id, property_id),
+    foreign key (owner_id, property_id) references public.properties (owner_id, id) on delete cascade
+);
+
 alter table public.properties
     add column if not exists grace_days smallint not null default 0 check (grace_days between 0 and 90),
     add column if not exists late_fee_type text not null default 'none'
@@ -121,10 +131,20 @@ alter table public.tenant_access_requests enable row level security;
 alter table public.proof_files enable row level security;
 alter table public.audit_logs enable row level security;
 alter table public.api_idempotency enable row level security;
+alter table public.tenant_payment_details enable row level security;
 
 create policy "units_related_read" on public.units
     for select to authenticated using (public.can_read_property(owner_id, property_id));
 create policy "units_manager_write" on public.units
+    for all to authenticated
+    using (public.can_read_property(owner_id, property_id) and public.can_write_owner(owner_id))
+    with check (public.can_read_property(owner_id, property_id) and public.can_write_owner(owner_id));
+create policy "tenant_payment_details_related_read" on public.tenant_payment_details
+    for select to authenticated using (
+        public.can_read_property(owner_id, property_id)
+        or public.is_tenant_on_property(owner_id, property_id)
+    );
+create policy "tenant_payment_details_manager_write" on public.tenant_payment_details
     for all to authenticated
     using (public.can_read_property(owner_id, property_id) and public.can_write_owner(owner_id))
     with check (public.can_read_property(owner_id, property_id) and public.can_write_owner(owner_id));
@@ -143,6 +163,7 @@ create policy "audit_logs_owner_read" on public.audit_logs
     for select to authenticated using (public.can_read_property(owner_id, property_id));
 
 grant select, insert, update, delete on public.units to authenticated;
+grant select, insert, update on public.tenant_payment_details to authenticated;
 grant select on public.tenant_access_requests, public.proof_files, public.audit_logs to authenticated;
 revoke all on public.property_access_codes, public.api_idempotency from public, anon, authenticated;
 
@@ -266,7 +287,8 @@ begin
     if p_endpoint in (
         'requestAccess', 'approveAccessRequest', 'rejectAccessRequest',
         'uploadProof', 'approveProof', 'rejectProof', 'requestProofResubmission',
-        'recordCashPayment', 'markNotificationRead', 'createAccessCode'
+        'recordCashPayment', 'markNotificationRead', 'createAccessCode',
+        'saveTenantPaymentInfo'
     ) then
         if p_client_request_id is null then
             raise exception 'clientRequestId is required for mutations' using errcode = '22023';
@@ -319,6 +341,100 @@ begin
                             ), '')
                         end
                     )
+                )
+            );
+        when 'getTenantPaymentInfo' then
+            select p.* into property_row from public.properties p
+            where p.id = p_property_id and p.deleted_at is null;
+            if property_row.id is null
+                or not public.can_read_property(property_row.owner_id, p_property_id)
+                   and not public.is_tenant_on_property(property_row.owner_id, p_property_id) then
+                raise exception 'not authorized to read payment details' using errcode = '42501';
+            end if;
+            result := jsonb_build_object(
+                'ok', true,
+                'data', jsonb_build_object(
+                    'paymentInfo',
+                    coalesce((
+                        select jsonb_build_object(
+                            'qrText', d.qr_text,
+                            'instructions', d.instructions,
+                            'currencyCode', 'PHP'
+                        )
+                        from public.tenant_payment_details d
+                        where d.owner_id = property_row.owner_id and d.property_id = p_property_id
+                    ), jsonb_build_object(
+                        'qrText', '', 'instructions', '', 'currencyCode', 'PHP'
+                    ))
+                )
+            );
+        when 'saveTenantPaymentInfo' then
+            select p.* into property_row from public.properties p
+            where p.id = p_property_id and p.deleted_at is null;
+            if property_row.id is null
+                or not public.can_read_property(property_row.owner_id, p_property_id)
+                or not public.can_write_owner(property_row.owner_id) then
+                raise exception 'not authorized to update payment details' using errcode = '42501';
+            end if;
+            insert into public.tenant_payment_details (
+                owner_id, property_id, qr_text, instructions, updated_at
+            )
+            values (
+                property_row.owner_id,
+                property_row.id,
+                btrim(coalesce(p_payload ->> 'qrText', '')),
+                btrim(coalesce(p_payload ->> 'instructions', '')),
+                now()
+            )
+            on conflict (owner_id, property_id) do update
+                set qr_text = excluded.qr_text,
+                    instructions = excluded.instructions,
+                    updated_at = excluded.updated_at;
+            result := jsonb_build_object(
+                'ok', true,
+                'data', jsonb_build_object(
+                    'paymentInfo', jsonb_build_object(
+                        'qrText', btrim(coalesce(p_payload ->> 'qrText', '')),
+                        'instructions', btrim(coalesce(p_payload ->> 'instructions', '')),
+                        'currencyCode', 'PHP'
+                    )
+                )
+            );
+        when 'listMyInvoices' then
+            result := jsonb_build_object(
+                'ok', true,
+                'data', jsonb_build_object(
+                    'records',
+                    jsonb_build_object(
+                        'invoices',
+                        coalesce((
+                            select jsonb_agg(jsonb_build_object(
+                                'id', i.id,
+                                'propertyId', l.property_id,
+                                'tenancyId', i.lease_id,
+                                'tenantId', i.tenant_id,
+                                'invoiceNumber', i.invoice_number,
+                                'status', upper(i.status),
+                                'issueDate', to_char(i.updated_at::date, 'YYYY-MM-DD'),
+                                'dueDate', to_char(i.due_date, 'YYYY-MM-DD'),
+                                'coveredStartDate', to_char(i.due_date, 'YYYY-MM-DD'),
+                                'coveredEndDate', to_char(i.due_date, 'YYYY-MM-DD'),
+                                'totalAmountMinor', round(i.amount_due * 100)::bigint,
+                                'voidReason', null,
+                                'settingsJson', '{}',
+                                'updatedAtEpochMillis', extract(epoch from i.updated_at) * 1000
+                            ) order by i.due_date desc, i.invoice_number)
+                            from public.invoices i
+                            join public.leases l on l.owner_id = i.owner_id and l.id = i.lease_id
+                            join public.tenants t on t.owner_id = i.owner_id and t.id = i.tenant_id
+                            where t.property_id = p_property_id
+                              and i.deleted_at is null
+                              and i.status in ('issued', 'paid', 'void')
+                              and public.is_tenant_for(i.owner_id, i.tenant_id)
+                        ), '[]'::jsonb),
+                        'invoiceLines', '[]'::jsonb
+                    ),
+                    'settings', jsonb_build_object('currencyCode', 'PHP')
                 )
             );
         when 'createAccessCode' then
@@ -826,7 +942,8 @@ begin
     if p_client_request_id is not null and p_endpoint in (
         'requestAccess', 'approveAccessRequest', 'rejectAccessRequest',
         'uploadProof', 'approveProof', 'rejectProof', 'requestProofResubmission',
-        'recordCashPayment', 'markNotificationRead', 'createAccessCode'
+        'recordCashPayment', 'markNotificationRead', 'createAccessCode',
+        'saveTenantPaymentInfo'
     ) then
         update public.api_idempotency
         set response = result

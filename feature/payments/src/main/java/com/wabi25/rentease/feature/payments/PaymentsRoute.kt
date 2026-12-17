@@ -80,6 +80,18 @@ fun PaymentsRoute(
                     Text("View-only access. Only owners and admins can review or record payments.")
                 }
 
+                if (state.canWrite) {
+                    Text("Tenant payment details", style = MaterialTheme.typography.titleLarge)
+                    Text("The QR payload is static. Tenants still submit proof and payment is confirmed only after approval.")
+                    ManagerField("Static QR payload (URL or payment string)", "paymentQrText", state, viewModel)
+                    ManagerField("Payment instructions and account details", "paymentInstructions", state, viewModel)
+                    Button(
+                        onClick = viewModel::savePaymentInfo,
+                        enabled = !state.isSaving,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text("Save tenant payment details") }
+                }
+
                 Text("Access requests (${state.accessRequests.size})", style = MaterialTheme.typography.titleLarge)
                 state.accessRequests.forEach { request ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
