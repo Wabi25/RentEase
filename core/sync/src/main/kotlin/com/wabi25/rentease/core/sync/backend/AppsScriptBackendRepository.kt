@@ -57,14 +57,7 @@ class AppsScriptBackendRepository @Inject constructor(
             setRequestProperty("Accept", "application/json")
         }
         try {
-            val body = JSONObject()
-                .put("apiVersion", API_VERSION)
-                .put("endpoint", request.endpoint)
-                .put("idToken", request.idToken)
-                .put("propertyId", request.propertyId)
-                .put("clientRequestId", request.clientRequestId)
-                .put("since", request.since)
-                .put("payload", JSONObject(request.payloadJson))
+            val body = toAppsScriptEnvelope(request)
             connection.outputStream.use { output ->
                 output.write(body.toString().toByteArray(Charsets.UTF_8))
             }
@@ -139,7 +132,6 @@ class AppsScriptBackendRepository @Inject constructor(
     }
 
     private companion object {
-        const val API_VERSION = 1
         const val CONSENT_REQUIRED_ERROR = "CONSENT_REQUIRED"
         const val CONNECT_TIMEOUT_MILLIS = 15_000
         const val READ_TIMEOUT_MILLIS = 30_000

@@ -39,6 +39,7 @@ data class ProofReviewItem(
     val status: String,
     val rejectionReason: String?,
     val chargeIds: List<String>,
+    val amountMismatch: Boolean = false,
     val duplicateProofIds: List<String>,
     val attachments: List<ProofReviewAttachment>,
 )
@@ -201,6 +202,7 @@ class PaymentsViewModel @Inject constructor(
                         status = row.optString("status"),
                         rejectionReason = row.optString("rejectionReason").takeIf(String::isNotBlank),
                         chargeIds = row.optJSONArray("chargeIds").strings(),
+                        amountMismatch = row.optBoolean("amountMismatch"),
                         duplicateProofIds = row.optJSONArray("duplicateProofIds").strings(),
                         attachments = row.optJSONArray("attachments").objects().map { file ->
                             ProofReviewAttachment(
@@ -503,6 +505,7 @@ class PaymentsViewModel @Inject constructor(
                 status = row.optString("status"),
                 rejectionReason = row.optString("rejectionReason").takeIf(String::isNotBlank),
                 chargeIds = row.optJSONArray("chargeIds").strings(),
+                amountMismatch = row.optBoolean("amountMismatch"),
                 duplicateProofIds = row.optJSONArray("duplicateProofIds").strings(),
                 attachments = row.optJSONArray("attachments").objects().map { file ->
                     ProofReviewAttachment(file.optString("id"), file.optString("name"), file.optString("mimeType"))

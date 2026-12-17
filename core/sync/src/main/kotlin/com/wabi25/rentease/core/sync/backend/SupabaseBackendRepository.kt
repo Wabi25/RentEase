@@ -46,11 +46,7 @@ class SupabaseBackendRepository @Inject constructor(
         } else {
             null
         }
-        val payload = JSONObject()
-            .put("p_endpoint", request.endpoint)
-            .put("p_property_id", request.propertyId)
-            .put("p_payload", uploadFiles?.metadata ?: requestPayload)
-            .put("p_client_request_id", request.clientRequestId)
+        val payload = toSupabaseRpcEnvelope(request, uploadFiles?.metadata ?: requestPayload)
         val response = post(
             URL("${config.url}/rest/v1/rpc/rentease_api"),
             config.anonKey,

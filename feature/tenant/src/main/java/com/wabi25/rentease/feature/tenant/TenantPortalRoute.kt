@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
@@ -211,60 +212,24 @@ fun TenantPortalRoute(
                                 },
                             ) { Text("Copy amount and reference") }
                         }
-                        state.dueOptions.forEach { due ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = due.chargeId in state.selectedChargeIds,
-                                    onCheckedChange = { viewModel.toggleCharge(due.chargeId, it) },
-                                )
-                                Text("${due.label} · ${due.periodLabel} · due ${due.dueDate}")
-                            }
-                        }
-                        OutlinedTextField(
-                            value = state.amountMinor,
-                            onValueChange = { viewModel.updateForm(amountMinor = it) },
-                            label = { Text("Amount paid (minor currency units)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = state.paidAt,
-                            onValueChange = { viewModel.updateForm(paidAt = it) },
-                            label = { Text("Payment date (YYYY-MM-DD)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                        )
-                        Text("Method")
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("GCash", "Maya", "Bank", "Cash", "Other").forEach { method ->
-                                TextButton(onClick = { viewModel.updateForm(method = method) }) {
-                                    Text(if (state.method == method) "• $method" else method)
-                                }
-                            }
-                        }
-                        OutlinedTextField(
-                            value = state.reference,
-                            onValueChange = { viewModel.updateForm(reference = it) },
-                            label = { Text("Reference (optional)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = state.note,
-                            onValueChange = { viewModel.updateForm(note = it) },
-                            label = { Text("Note (optional)") },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedButton(
-                            onClick = {
+                        TenantProofSubmissionForm(
+                            state = state,
+                            fileButtonLabel = if (fileUris.isEmpty()) {
+                                "Choose proof files"
+                            } else {
+                                "${fileUris.size} file(s) selected"
+                            },
+                            preparationError = preparationError,
+                            onToggleCharge = viewModel::toggleCharge,
+                            onAmountChange = { viewModel.updateForm(amountMinor = it) },
+                            onPaidAtChange = { viewModel.updateForm(paidAt = it) },
+                            onMethodChange = { viewModel.updateForm(method = it) },
+                            onReferenceChange = { viewModel.updateForm(reference = it) },
+                            onNoteChange = { viewModel.updateForm(note = it) },
+                            onChooseFiles = {
                                 filePicker.launch(arrayOf("image/jpeg", "image/png", "application/pdf"))
                             },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) {
-                            Text(if (fileUris.isEmpty()) "Choose proof files" else "${fileUris.size} file(s) selected")
-                        }
-                        Button(
-                            onClick = {
+                            onSubmit = {
                                 scope.launch {
                                     try {
                                         val files = prepareProofFiles(context, fileUris)
@@ -276,68 +241,49 @@ fun TenantPortalRoute(
                                     }
                                 }
                             },
-                            enabled = !state.isSubmitting && preparationError == null,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) {
-                            Text(if (state.isSubmitting) "Queueing…" else "Queue submission")
-                        }
-                        preparationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        )
                     }
                     TenantPortalTab.HISTORY -> {
                         Text("History", style = MaterialTheme.typography.titleLarge)
                         if (state.proofs.isEmpty()) Text("No submissions yet.")
                         state.proofs.forEach { proof ->
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text("${proof.status.replace('_', ' ')} · ${proof.paidAt}", style = MaterialTheme.typography.titleMedium)
-                                Text("${proof.method} · ${proof.amountMinor} minor units")
-                                proof.rejectionReason?.let {
-                                    Text("Review note: $it", color = MaterialTheme.colorScheme.error)
+                            TenantProofHistoryItem(proof) { viewModel.startResubmission(proof) }
+                        }
+                        Text("Invoices", style = MaterialTheme.typography.titleMedium)
+                        if (state.invoices.isEmpty()) Text("No issued invoices are available.")
+                        state.invoices.forEach { invoice ->
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("${invoice.invoiceNumber} · ${invoice.status}")
+                                Text("Issued ${invoice.issueDate} · due ${invoice.dueDate}")
+                                Text("${invoice.currencyCode} ${formatInvoiceAmount(invoice.totalAmountMinor)}")
+                                invoice.lines.forEach { line ->
+                                    Text("${line.description}: ${invoice.currencyCode} ${formatInvoiceAmount(line.amountMinor)}")
                                 }
-                                if (proof.status == "REJECTED" || proof.status == "RESUBMISSION_REQUESTED") {
-                                    TextButton(onClick = { viewModel.startResubmission(proof) }) {
-                                        Text("Edit and resubmit")
-                                    }
-                                }
-                            }
-                            Text("Invoices", style = MaterialTheme.typography.titleMedium)
-                            if (state.invoices.isEmpty()) Text("No issued invoices are available.")
-                            state.invoices.forEach { invoice ->
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("${invoice.invoiceNumber} · ${invoice.status}")
-                                    Text("Issued ${invoice.issueDate} · due ${invoice.dueDate}")
-                                    Text("${invoice.currencyCode} ${formatInvoiceAmount(invoice.totalAmountMinor)}")
-                                    invoice.lines.forEach { line ->
-                                        Text("${line.description}: ${invoice.currencyCode} ${formatInvoiceAmount(line.amountMinor)}")
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            try {
-                                                val file = createTenantInvoicePdf(context, invoice)
-                                                val uri = FileProvider.getUriForFile(
-                                                    context,
-                                                    "${context.packageName}.files",
-                                                    file,
+                                TextButton(
+                                    onClick = {
+                                        try {
+                                            val file = createTenantInvoicePdf(context, invoice)
+                                            val uri = FileProvider.getUriForFile(
+                                                context,
+                                                "${context.packageName}.files",
+                                                file,
+                                            )
+                                            val share = Intent(Intent.ACTION_SEND).apply {
+                                                type = "application/pdf"
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                clipData = ClipData.newUri(
+                                                    context.contentResolver,
+                                                    "Tenant invoice",
+                                                    uri,
                                                 )
-                                                val share = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "application/pdf"
-                                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                                    clipData = ClipData.newUri(
-                                                        context.contentResolver,
-                                                        "Tenant invoice",
-                                                        uri,
-                                                    )
-                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                }
-                                                context.startActivity(Intent.createChooser(share, "View or share invoice PDF"))
-                                            } catch (exception: Exception) {
-                                                viewModel.showError(exception.message ?: "Invoice PDF could not be opened.")
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
-                                        },
-                                    ) { Text("View / share invoice PDF") }
-                                }
+                                            context.startActivity(Intent.createChooser(share, "View or share invoice PDF"))
+                                        } catch (exception: Exception) {
+                                            viewModel.showError(exception.message ?: "Invoice PDF could not be opened.")
+                                        }
+                                    },
+                                ) { Text("View / share invoice PDF") }
                             }
                         }
                     }
@@ -361,6 +307,92 @@ fun TenantPortalRoute(
                 }
                 Spacer(Modifier.heightIn(min = 8.dp))
             }
+        }
+    }
+}
+
+@Composable
+internal fun TenantProofSubmissionForm(
+    state: TenantPortalUiState,
+    fileButtonLabel: String,
+    preparationError: String?,
+    onToggleCharge: (String, Boolean) -> Unit,
+    onAmountChange: (String) -> Unit,
+    onPaidAtChange: (String) -> Unit,
+    onMethodChange: (String) -> Unit,
+    onReferenceChange: (String) -> Unit,
+    onNoteChange: (String) -> Unit,
+    onChooseFiles: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    state.dueOptions.forEach { due ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = due.chargeId in state.selectedChargeIds,
+                onCheckedChange = { onToggleCharge(due.chargeId, it) },
+                modifier = Modifier.testTag("due-${due.chargeId}"),
+            )
+            Text("${due.label} · ${due.periodLabel} · due ${due.dueDate}")
+        }
+    }
+    OutlinedTextField(
+        value = state.amountMinor,
+        onValueChange = onAmountChange,
+        label = { Text("Amount paid (minor currency units)") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+    OutlinedTextField(
+        value = state.paidAt,
+        onValueChange = onPaidAtChange,
+        label = { Text("Payment date (YYYY-MM-DD)") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+    Text("Method")
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("GCash", "Maya", "Bank", "Cash", "Other").forEach { method ->
+            TextButton(onClick = { onMethodChange(method) }) {
+                Text(if (state.method == method) "• $method" else method)
+            }
+        }
+    }
+    OutlinedTextField(
+        value = state.reference,
+        onValueChange = onReferenceChange,
+        label = { Text("Reference (optional)") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+    OutlinedTextField(
+        value = state.note,
+        onValueChange = onNoteChange,
+        label = { Text("Note (optional)") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedButton(
+        onClick = onChooseFiles,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) { Text(fileButtonLabel) }
+    Button(
+        onClick = onSubmit,
+        enabled = !state.isSubmitting && preparationError == null,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) { Text(if (state.isSubmitting) "Queueing…" else "Queue submission") }
+    preparationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+internal fun TenantProofHistoryItem(proof: ProofSubmission, onResubmit: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("${proof.status.replace('_', ' ')} · ${proof.paidAt}", style = MaterialTheme.typography.titleMedium)
+        Text("${proof.method} · ${proof.amountMinor} minor units")
+        proof.rejectionReason?.let { Text("Review note: $it", color = MaterialTheme.colorScheme.error) }
+        if (proof.status == "REJECTED" || proof.status == "RESUBMISSION_REQUESTED") {
+            TextButton(onClick = onResubmit) { Text("Edit and resubmit") }
         }
     }
 }

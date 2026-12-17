@@ -1,6 +1,6 @@
 begin;
 
-select plan(24);
+select plan(29);
 
 insert into auth.users (
     id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -165,6 +165,58 @@ select throws_ok(
 );
 reset role;
 
+insert into public.charges (
+    id, owner_id, tenant_id, lease_id, description, amount, due_date
+)
+values
+    (
+        '00000000-0000-4000-8000-000000000911',
+        '00000000-0000-4000-8000-000000000901',
+        '00000000-0000-4000-8000-000000000903',
+        '00000000-0000-4000-8000-000000000904',
+        'Oldest rent', 40, current_date - 2
+    ),
+    (
+        '00000000-0000-4000-8000-000000000912',
+        '00000000-0000-4000-8000-000000000901',
+        '00000000-0000-4000-8000-000000000903',
+        '00000000-0000-4000-8000-000000000904',
+        'Next oldest rent', 70, current_date - 1
+    );
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000901', true);
+select set_config(
+    'request.jwt.claims',
+    '{"sub":"00000000-0000-4000-8000-000000000901","role":"authenticated","email":"void-owner@example.test"}',
+    true
+);
+select lives_ok(
+    $$select public.record_payment(
+        '00000000-0000-4000-8000-000000000913',
+        '00000000-0000-4000-8000-000000000901',
+        '00000000-0000-4000-8000-000000000903',
+        '00000000-0000-4000-8000-000000000904',
+        50, 'cash', now(),
+        '00000000-0000-4000-8000-000000000914'
+    )$$,
+    'payment allocation runs against oldest outstanding charges'
+);
+select is(
+    (select amount from public.payment_allocations
+     where payment_id = '00000000-0000-4000-8000-000000000913'
+       and charge_id = '00000000-0000-4000-8000-000000000911'),
+    40.00::numeric,
+    'oldest charge is allocated first'
+);
+select is(
+    (select amount from public.payment_allocations
+     where payment_id = '00000000-0000-4000-8000-000000000913'
+       and charge_id = '00000000-0000-4000-8000-000000000912'),
+    10.00::numeric,
+    'remaining payment amount flows to the next oldest charge'
+);
+reset role;
+
 insert into auth.users (
     id, aud, role, email, encrypted_password, email_confirmed_at,
     created_at, updated_at, raw_app_meta_data, raw_user_meta_data
@@ -173,6 +225,23 @@ values (
     '00000000-0000-4000-8000-000000000909', 'authenticated', 'authenticated',
     'void-tenant@example.test', '', now(), now(), now(),
     '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb
+);
+insert into public.account_memberships (owner_id, user_id, role, tenant_id)
+values (
+    '00000000-0000-4000-8000-000000000901',
+    '00000000-0000-4000-8000-000000000909',
+    'tenant',
+    '00000000-0000-4000-8000-000000000903'
+);
+insert into public.invoices (
+    id, owner_id, tenant_id, lease_id, invoice_number, amount_due, due_date
+)
+values (
+    '00000000-0000-4000-8000-000000000915',
+    '00000000-0000-4000-8000-000000000901',
+    '00000000-0000-4000-8000-000000000903',
+    '00000000-0000-4000-8000-000000000904',
+    'INV-TENANT-1', 100, current_date
 );
 insert into public.tenant_access_requests (
     id, owner_id, property_id, user_id, email, name
@@ -199,6 +268,24 @@ select is(
     ) -> 'data' ->> 'status',
     'PENDING',
     'tenant can poll their own access-request status without creating another request'
+);
+select is(
+    public.rentease_api(
+        'listMyInvoices',
+        '00000000-0000-4000-8000-000000000902',
+        '{}'::jsonb
+    ) -> 'data' -> 'records' -> 'invoiceLines' -> 0 ->> 'description',
+    'December rent',
+    'tenant invoice response includes the matching charge line'
+);
+select is(
+    (public.rentease_api(
+        'listMyInvoices',
+        '00000000-0000-4000-8000-000000000902',
+        '{}'::jsonb
+    ) -> 'data' -> 'records' -> 'invoiceLines' -> 0 ->> 'amountMinor')::bigint,
+    10000::bigint,
+    'tenant invoice line amount matches the source charge'
 );
 select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000901', true);
 select set_config(

@@ -158,6 +158,12 @@ fun PaymentsRoute(
                         Text("${proof.status} · ${proof.paidAt}", style = MaterialTheme.typography.titleMedium)
                         Text("Tenant ${proof.tenantId} · ${proof.amountMinor} minor units")
                         Text("${proof.method} · ${proof.reference}")
+                        if (proof.amountMismatch) {
+                            Text(
+                                "Amount differs from selected dues",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         if (proof.note.isNotBlank()) Text(proof.note)
                         if (proof.duplicateProofIds.isNotEmpty()) {
                             Text(
@@ -179,22 +185,15 @@ fun PaymentsRoute(
                                 state,
                                 viewModel,
                             )
-                            Button(
-                                onClick = { viewModel.approveProof(proof) },
-                                enabled = !state.isSaving,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) { Text("Approve payment") }
-                            ManagerField("Reason", "proofReason:${proof.id}", state, viewModel)
-                            Row {
-                                TextButton(
-                                    onClick = { viewModel.rejectProof(proof) },
-                                    enabled = !state.isSaving,
-                                ) { Text("Reject") }
-                                TextButton(
-                                    onClick = { viewModel.requestResubmission(proof) },
-                                    enabled = !state.isSaving,
-                                ) { Text("Request resubmission") }
-                            }
+                            ProofReviewActions(
+                                status = proof.status,
+                                isSaving = state.isSaving,
+                                reason = state.fields["proofReason:${proof.id}"].orEmpty(),
+                                onReasonChange = { viewModel.updateField("proofReason:${proof.id}", it) },
+                                onApprove = { viewModel.approveProof(proof) },
+                                onReject = { viewModel.rejectProof(proof) },
+                                onRequestResubmission = { viewModel.requestResubmission(proof) },
+                            )
                         }
                     }
                 }
@@ -362,6 +361,54 @@ private fun ManagerField(
     OutlinedTextField(
         value = state.fields[key].orEmpty(),
         onValueChange = { viewModel.updateField(key, it) },
+        label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+}
+
+@Composable
+internal fun ProofReviewActions(
+    status: String,
+    isSaving: Boolean,
+    reason: String,
+    onReasonChange: (String) -> Unit,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+    onRequestResubmission: () -> Unit,
+) {
+    if (status != "SUBMITTED") return
+    ManagerFieldValue(
+        label = "Reason",
+        value = reason,
+        onValueChange = onReasonChange,
+    )
+    Button(
+        onClick = onApprove,
+        enabled = !isSaving,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) { Text("Approve payment") }
+    Row {
+        TextButton(
+            onClick = onReject,
+            enabled = !isSaving && reason.isNotBlank(),
+        ) { Text("Reject") }
+        TextButton(
+            onClick = onRequestResubmission,
+            enabled = !isSaving && reason.isNotBlank(),
+        ) { Text("Request resubmission") }
+    }
+}
+
+@Composable
+private fun ManagerFieldValue(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
         label = { Text(label) },
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,

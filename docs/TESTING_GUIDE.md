@@ -39,7 +39,7 @@ Configure a backend using `docs/LIVE_BACKEND_SETUP.md`, then select it from Deve
 5. As owner/manager, filter the review queue by status, tenant ID, and month. Inspect the proof, check the amount-mismatch and duplicate indicators, open the attachment, then approve or decline with a reason. Verify approval creates one payment; verify decline lets the tenant submit a replacement proof.
 6. Record a manual cash payment and inspect its receipt. Void it with a reason and confirm the audit entry is recorded and outstanding dues reopen. Check the in-app notification list; on Android 13+, grant notification permission from **Account** to receive local approve/decline alerts.
 7. As owner/manager, open **Tenant payment details**, set a static QR payload and instructions, and save. As tenant, open **Pay**, confirm the QR/instructions and copyable amount/reference text, then verify the app still says the landlord must approve proof before payment is confirmed.
-8. As tenant, open **History**, inspect an issued invoice and use **View / share invoice PDF**. Verify the PDF content and share target on-device. Supabase invoice list fields currently use a reduced schema and do not yet include invoice line details.
+8. As tenant, open **History**, inspect an issued invoice and use **View / share invoice PDF**. Verify the PDF content and share target on-device. Supabase returns matching charge lines when their totals equal the invoice total; otherwise it shows a single invoice-total line.
 
 Do not treat a proof reference or uploaded file as a confirmed payment. Manual payment voiding, complete pending/approved/declined filters, and Android local-notification delivery remain unverified/incomplete.
 

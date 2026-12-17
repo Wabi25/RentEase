@@ -135,6 +135,7 @@ RentEase.Payments = (function () {
     var spreadsheet = SpreadsheetApp.openById(mapping.spreadsheetId);
     var since = parseCursor(payload && payload.sinceEpochMillis, "payment sync");
     var files = readRows(getSheet(spreadsheet, "ProofFiles"));
+    var charges = readRows(getSheet(spreadsheet, "Charges"));
     var proofs = readRows(getSheet(spreadsheet, "PaymentProofs"))
       .filter(function (row) {
         return String(row.deleted).toLowerCase() !== "true" &&
@@ -142,6 +143,7 @@ RentEase.Payments = (function () {
       })
       .map(function (row) {
         var record = proofRecord(row, files);
+        record.amountMismatch = proofAmountMismatch(row, charges, mapping);
         record.duplicateProofIds = findDuplicates(row, readRows(getSheet(spreadsheet, "PaymentProofs")), files);
         return record;
       });
@@ -171,12 +173,22 @@ RentEase.Payments = (function () {
     var proof = findProof(spreadsheet, payload.proofId);
     requireReviewableProof(proof);
     var approvedAmountMinor = requirePositiveInteger(payload.approvedAmountMinor, "approvedAmountMinor");
+    var requestedAllocations = payload.allocations;
+    if (!Array.isArray(requestedAllocations) || !requestedAllocations.length) {
+      requestedAllocations = allocatePaymentOldestFirst(
+        spreadsheet,
+        mapping,
+        String(proof.tenantId),
+        approvedAmountMinor,
+        proof.chargeIds
+      );
+    }
     var allocations = validatePaymentAllocations(
       spreadsheet,
       mapping,
       String(proof.tenantId),
       approvedAmountMinor,
-      payload.allocations
+      requestedAllocations
     );
     var paymentId = "payment-" + proof.id;
     var existingPayment = readRows(getSheet(spreadsheet, "Payments")).find(function (row) {
@@ -547,6 +559,64 @@ RentEase.Payments = (function () {
     return normalized;
   }
 
+  function allocatePaymentOldestFirst(spreadsheet, mapping, tenantId, amountMinor, chargeIds) {
+    var eligibleIds = Array.isArray(chargeIds)
+      ? chargeIds.map(String).filter(Boolean)
+      : [];
+    var charges = readRows(getSheet(spreadsheet, "Charges"));
+    var chargeAllocations = readRows(getSheet(spreadsheet, "ChargeAllocations"));
+    var existingAllocations = readRows(getSheet(spreadsheet, "PaymentAllocations"));
+    var postedPayments = {};
+    readRows(getSheet(spreadsheet, "Payments")).forEach(function (payment) {
+      if (String(payment.status).toUpperCase() === "POSTED" &&
+          String(payment.deleted).toLowerCase() !== "true") {
+        postedPayments[String(payment.id)] = true;
+      }
+    });
+    var remaining = amountMinor;
+    var allocations = [];
+    charges.filter(function (charge) {
+      return String(charge.propertyId) === String(mapping.propertyId) &&
+        String(charge.status).toUpperCase() === "POSTED" &&
+        String(charge.deleted).toLowerCase() !== "true" &&
+        (!eligibleIds.length || eligibleIds.indexOf(String(charge.id)) >= 0);
+    }).sort(function (left, right) {
+      return String(left.dueDate || "").localeCompare(String(right.dueDate || "")) ||
+        String(left.id).localeCompare(String(right.id));
+    }).forEach(function (charge) {
+      if (remaining <= 0) return;
+      var assigned = chargeAllocations.reduce(function (sum, allocation) {
+        return sum + (String(allocation.chargeId) === String(charge.id) &&
+          String(allocation.tenantId) === String(tenantId) &&
+          String(allocation.deleted).toLowerCase() !== "true"
+          ? Number(allocation.amountMinor || 0)
+          : 0);
+      }, 0);
+      var paid = existingAllocations.reduce(function (sum, allocation) {
+        return sum + (String(allocation.chargeId) === String(charge.id) &&
+          String(allocation.tenantId) === String(tenantId) &&
+          postedPayments[String(allocation.paymentId)] &&
+          String(allocation.deleted).toLowerCase() !== "true"
+          ? Number(allocation.amountMinor || 0)
+          : 0);
+      }, 0);
+      var available = Math.max(0, assigned - paid);
+      var amount = Math.min(remaining, available);
+      if (amount > 0) {
+        allocations.push({ chargeId: String(charge.id), amountMinor: amount });
+        remaining -= amount;
+      }
+    });
+    if (remaining > 0) {
+      throw apiError(
+        "PAYMENT_ALLOCATION_EXCEEDS_DUE",
+        "Payment amount exceeds the selected outstanding dues.",
+        409
+      );
+    }
+    return allocations;
+  }
+
   function writeAllocations(spreadsheet, paymentId, tenantId, allocations, actorEmail, now, nowEpoch) {
     var sheet = getSheet(spreadsheet, "PaymentAllocations");
     allocations.forEach(function (allocation) {
@@ -778,6 +848,18 @@ RentEase.Payments = (function () {
       createdAtEpochMillis: Number(row.createdAtEpochMillis || 0),
       updatedAtEpochMillis: Number(row.updatedAtEpochMillis || 0)
     };
+  }
+
+  function proofAmountMismatch(row, charges, mapping) {
+    var selectedIds = parseJsonArray(row.chargeIdsJson);
+    var expectedMinor = charges.reduce(function (sum, charge) {
+      return sum + (selectedIds.indexOf(String(charge.id)) >= 0 &&
+        String(charge.propertyId) === String(mapping.propertyId) &&
+        String(charge.deleted).toLowerCase() !== "true"
+          ? Number(charge.amountMinor || 0)
+          : 0);
+    }, 0);
+    return expectedMinor !== Number(row.amountMinor || 0);
   }
 
   function paymentRecord(row) {

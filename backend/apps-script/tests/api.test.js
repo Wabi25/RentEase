@@ -733,12 +733,46 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
     status: "POSTED",
     postedAtEpochMillis: 200
   }, "stage5-charge-post").ok, true);
+  const oldestChargeId = "stage5-oldest-rent-charge";
+  const oldestCharge = {
+    ...charge,
+    id: oldestChargeId,
+    occurrenceKey: "stage5-oldest-rent-occurrence",
+    description: "December rent",
+    amountMinor: 300,
+    dueDate: "2019-12-31",
+    periodStartDate: "2019-12-01",
+    periodEndDate: "2019-12-31"
+  };
+  assert.equal(syncBillingRecord(
+    "chargeEntries",
+    oldestChargeId,
+    oldestCharge,
+    "stage5-oldest-charge-draft"
+  ).ok, true);
+  assert.equal(syncBillingRecord(
+    "chargeTenantAllocations",
+    `${oldestChargeId}_${tenantId}`,
+    {
+      id: `${oldestChargeId}_${tenantId}`,
+      propertyId: seed.propertyId,
+      chargeId: oldestChargeId,
+      tenantId,
+      amountMinor: 300
+    },
+    "stage5-oldest-charge-allocation"
+  ).ok, true);
+  assert.equal(syncBillingRecord("chargeEntries", oldestChargeId, {
+    ...oldestCharge,
+    status: "POSTED",
+    postedAtEpochMillis: 200
+  }, "stage5-oldest-charge-post").ok, true);
 
   const dueSnapshot = request("listMyProofs", "applicant@example.test", undefined, {}, {
     clientRequestId: "stage5-proof-list-due"
   });
   assert.equal(dueSnapshot.ok, true, JSON.stringify(dueSnapshot));
-  assert.equal(dueSnapshot.data.dueOptions.length, 1);
+  assert.equal(dueSnapshot.data.dueOptions.length, 2);
   assert.deepEqual(Object.keys(dueSnapshot.data.dueOptions[0]).sort(), [
     "chargeId", "dueDate", "label", "periodLabel"
   ]);
@@ -746,7 +780,7 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
 
   const pdfBase64 = Buffer.from("%PDF-1.4\nproof\n%%EOF").toString("base64");
   const proofPayload = {
-    chargeIds: [chargeId],
+    chargeIds: [chargeId, oldestChargeId],
     amountMinor: 700,
     paidAt: "2020-01-20",
     method: "BANK_TRANSFER",
@@ -778,6 +812,7 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
   });
   const duplicate = reviewQueue.data.proofs.find((proof) => proof.id === firstProof.data.proofId);
   assert.deepEqual(duplicate.duplicateProofIds, [secondProof.data.proofId]);
+  assert.equal(duplicate.amountMismatch, true);
 
   const mismatch = request("approveProof", "owner@example.test", undefined, {
     proofId: firstProof.data.proofId,
@@ -787,10 +822,16 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
   assert.equal(mismatch.error.code, "PAYMENT_ALLOCATION_TOTAL_MISMATCH");
   const approved = request("approveProof", "owner@example.test", undefined, {
     proofId: firstProof.data.proofId,
-    approvedAmountMinor: 500,
-    allocations: [{ chargeId, amountMinor: 500 }]
+    approvedAmountMinor: 500
   }, { clientRequestId: "stage5-proof-approve-valid" });
   assert.equal(approved.ok, true, JSON.stringify(approved));
+  const approvedAllocations = request("listPaymentRecords", "owner@example.test").data.allocations
+    .filter((allocation) => allocation.paymentId === approved.data.paymentId)
+    .map(({ chargeId: allocatedChargeId, amountMinor }) => ({ chargeId: allocatedChargeId, amountMinor }));
+  assert.deepEqual(approvedAllocations, [
+    { chargeId: oldestChargeId, amountMinor: 300 },
+    { chargeId, amountMinor: 200 }
+  ]);
 
   const invoiceId = "stage5-payment-invoice";
   const draft = request("saveInvoiceDraft", "owner@example.test", undefined, {
@@ -822,7 +863,7 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
     clientRequestId: "stage5-invoice-partial-status"
   }).data.records.invoices.find((invoice) => invoice.id === invoiceId);
   assert.equal(partialStatus.paymentStatus, "OVERDUE");
-  assert.equal(partialStatus.outstandingAmountMinor, 500);
+  assert.equal(partialStatus.outstandingAmountMinor, 800);
 
   const requested = request("requestProofResubmission", "owner@example.test", undefined, {
     proofId: secondProof.data.proofId,
@@ -831,6 +872,8 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
   assert.equal(requested.data.status, "RESUBMISSION_REQUESTED");
   const resubmitted = request("uploadProof", "applicant@example.test", undefined, {
     ...proofPayload,
+    chargeIds: [chargeId],
+    amountMinor: 700,
     supersedesProofId: secondProof.data.proofId
   }, { clientRequestId: "stage5-proof-upload-revision" });
   assert.equal(resubmitted.ok, true, JSON.stringify(resubmitted));
@@ -850,9 +893,9 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
   const cash = request("recordCashPayment", "admin@example.test", undefined, {
     tenantId,
     tenancyId,
-    amountMinor: 500,
+    amountMinor: 800,
     paidAt: "2020-01-31",
-    allocations: [{ chargeId, amountMinor: 500 }],
+    allocations: [{ chargeId, amountMinor: 800 }],
     note: "Cash remainder"
   }, { clientRequestId: "stage5-cash-payment" });
   assert.equal(cash.ok, true, JSON.stringify(cash));
@@ -876,7 +919,7 @@ test("tenant proofs upload privately, preserve revisions, and create partial cha
     clientRequestId: "stage5-invoice-after-payment-void"
   }).data.records.invoices.find((invoice) => invoice.id === invoiceId);
   assert.equal(reopenedInvoice.paymentStatus, "OVERDUE");
-  assert.equal(reopenedInvoice.outstandingAmountMinor, 500);
+  assert.equal(reopenedInvoice.outstandingAmountMinor, 800);
   const auditSheet = property.getSheetByName("AuditLog");
   const auditRows = auditSheet.rows;
   const auditHeader = auditRows[0];

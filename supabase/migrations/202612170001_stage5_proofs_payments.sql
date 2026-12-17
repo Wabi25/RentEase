@@ -441,7 +441,59 @@ begin
                               and i.status in ('issued', 'paid', 'void')
                               and public.is_tenant_for(i.owner_id, i.tenant_id)
                         ), '[]'::jsonb),
-                        'invoiceLines', '[]'::jsonb
+                        'invoiceLines',
+                        coalesce((
+                            with visible_invoices as (
+                                select i.id, i.owner_id, i.tenant_id, i.lease_id, i.amount_due, i.due_date
+                                from public.invoices i
+                                join public.leases l on l.owner_id = i.owner_id and l.id = i.lease_id
+                                join public.tenants t on t.owner_id = i.owner_id and t.id = i.tenant_id
+                                where t.property_id = p_property_id
+                                  and i.deleted_at is null
+                                  and i.status in ('issued', 'paid', 'void')
+                                  and public.is_tenant_for(i.owner_id, i.tenant_id)
+                            ),
+                            matched_charge_lines as (
+                                select i.id as invoice_id, c.description, c.amount, c.due_date, c.id as charge_id
+                                from visible_invoices i
+                                join public.charges c
+                                  on c.owner_id = i.owner_id
+                                 and c.tenant_id = i.tenant_id
+                                 and c.lease_id = i.lease_id
+                                 and c.due_date = i.due_date
+                                 and c.status = 'open'
+                                 and c.deleted_at is null
+                                where (
+                                    select coalesce(sum(c2.amount), 0)
+                                    from public.charges c2
+                                    where c2.owner_id = i.owner_id
+                                      and c2.tenant_id = i.tenant_id
+                                      and c2.lease_id = i.lease_id
+                                      and c2.due_date = i.due_date
+                                      and c2.status = 'open'
+                                      and c2.deleted_at is null
+                                ) = i.amount_due
+                            ),
+                            invoice_lines as (
+                                select m.invoice_id, m.description,
+                                       round(m.amount * 100)::bigint as amount_minor,
+                                       m.due_date, m.charge_id
+                                from matched_charge_lines m
+                                union all
+                                select i.id, 'Invoice total', round(i.amount_due * 100)::bigint,
+                                       i.due_date, null::uuid
+                                from visible_invoices i
+                                where not exists (
+                                    select 1 from matched_charge_lines m where m.invoice_id = i.id
+                                )
+                            )
+                            select jsonb_agg(jsonb_build_object(
+                                'invoiceId', invoice_id,
+                                'description', description,
+                                'amountMinor', amount_minor
+                            ) order by invoice_id, due_date, charge_id)
+                            from invoice_lines
+                        ), '[]'::jsonb)
                     ),
                     'settings', jsonb_build_object('currencyCode', 'PHP')
                 )
